@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "db-doctor"
+version = "0.1.0"
+description = "Read-only CLI that diagnoses PostgreSQL and MySQL: locks, long transactions, index hygiene, bloat, cache hit ratio and sequential-scan hotspots."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "minidata" }]
+keywords = ["database", "dba", "postgresql", "mysql", "diagnostics", "performance", "troubleshooting"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Database",
+    "Topic :: System :: Monitoring",
+]
+dependencies = []
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.1"]
+postgres-legacy = ["psycopg2-binary>=2.9"]
+mysql = ["PyMySQL>=1.1"]
+dev = ["pytest>=7.4"]
+
+[project.scripts]
+db-doctor = "db_doctor.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/jjm14ggd-max/db-doctor"
+Issues = "https://github.com/jjm14ggd-max/db-doctor/issues"
+
+[tool.setuptools]
+packages = ["db_doctor", "db_doctor.checks", "db_doctor.drivers", "db_doctor.render", "db_doctor.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["integration: requires a live database (set DB_DOCTOR_TEST_DSN)"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]

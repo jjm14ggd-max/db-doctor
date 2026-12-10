@@ -1,0 +1,332 @@
+# db-doctor
+
+**A read-only health check for PostgreSQL and MySQL that a DBA can run during an incident.**
+
+![license](https://img.shields.io/badge/license-MIT-green)
+![python](https://img.shields.io/badge/python-3.9%2B-blue)
+![tests](https://img.shields.io/badge/tests-131%20passing-brightgreen)
+![engines](https://img.shields.io/badge/PostgreSQL%2013%2B%20%7C%20MySQL%208.0-supported-blueviolet)
+![dependencies](https://img.shields.io/badge/runtime%20dependencies-0-informational)
+
+[English](#db-doctor) · [한국어 요약](#한국어-요약)
+
+---
+
+`db-doctor` answers the first five questions of any database incident with one
+command: *who is blocking whom, what has been running too long, which indexes
+are dead weight, which tables are bloated, and is the cache actually working?*
+
+It is deliberately boring technology: six checks, plain `SELECT` statements, a
+read-only session, a per-statement timeout, and zero required dependencies. The
+same SQL it runs can be printed without connecting to a database, so it doubles
+as a paste-ready diagnostic pack.
+
+```
+$ db-doctor --dsn postgresql://dba@db.internal:5432/orders
+```
+
+## Why another tool?
+
+| | |
+| --- | --- |
+| **Nothing to install on the server** | No extension, no agent, no `pg_stat_statements`. It uses catalogs and statistics views that exist everywhere. |
+| **Safe on a primary** | Every statement is a `SELECT`, the session is `default_transaction_read_only`, and `statement_timeout` caps each query. |
+| **Works with what you already have** | psycopg 3 or psycopg2 for PostgreSQL, PyMySQL / mysql-connector / MySQLdb for MySQL. Nothing else. |
+| **Readable output** | Terminal tables, Markdown for the incident channel, JSON for CI. |
+
+## What it checks
+
+| Check | Finds | Why it matters |
+| --- | --- | --- |
+| `locks` | The blocking session tree: every blocked session, its wait time, the lock mode, and the chain of sessions blocking it. | The root blocker is the only session you need to act on. |
+| `transactions` | Long-running queries, long transactions, and `idle in transaction` sessions. | They hold snapshots, block DDL and stop `VACUUM` from cleaning up. |
+| `indexes` | Unused, duplicate, prefix-redundant and invalid indexes. | Every index is a write cost and disk. An invalid one is pure cost: maintained but ignored by the planner. |
+| `bloat` | Dead tuples (PostgreSQL) and reclaimable pages / `DATA_FREE` (MySQL), with last vacuum times. | Bloat turns index lookups into extra page reads and hides the real table size. |
+| `cache` | Buffer cache hit ratio (database and per table), temp-file spills, deadlocks, connection saturation. | Distinguishes "the query is slow" from "the working set does not fit in memory". |
+| `seqscan` | Large tables read mostly by sequential scans. | Either a missing index or a query that reads the whole table — both worth knowing. |
+
+Supported versions: **PostgreSQL 13+** (verified on 16.2), **MySQL 8.0+**
+(`performance_schema.data_lock_waits` is required).
+
+Each check's SQL, severity rule and remediation advice is documented in
+[docs/checks.md](docs/checks.md).
+
+## Install
+
+Not on PyPI yet — install from source:
+
+```bash
+git clone https://github.com/jjm14ggd-max/db-doctor.git
+cd db-doctor
+python -m venv .venv && . .venv/bin/activate
+
+pip install ".[postgres]"          # psycopg 3
+pip install ".[mysql]"             # PyMySQL
+pip install ".[postgres,mysql]"    # both
+```
+
+`psycopg2` is supported too (`.[postgres-legacy]`), and the tool reports the
+exact `pip install` line when no driver is present.
+
+## Quick start
+
+```bash
+# everything, terminal output
+db-doctor --dsn postgresql://app@db.internal:5432/orders
+
+# just locks and transactions, as a Markdown report for the incident channel
+db-doctor --dsn "$DATABASE_URL" --checks locks,transactions --format markdown -o incident.md
+
+# a JSON report for CI (exit code 2 when a critical finding exists)
+db-doctor --dsn mysql://dba@10.0.0.12:3306/shop --format json -o report.json
+
+# no database access at all: print the SQL bundle
+db-doctor --engine postgres --export-sql > diag.sql
+```
+
+The DSN can also come from `DB_DOCTOR_DSN`, and the engine from `--engine` or
+the URL scheme. Passwords are never echoed: every message prints the DSN with
+the password replaced by `********`.
+
+## Sample output
+
+```
+db-doctor 0.1.0  PostgreSQL 16.2  10.0.4.21:5432/orders  (as dba)
+2026-12-11 01:36:30 +09:00  |  6 checks in 0.4s  |  read-only session  |  exit 2
+Score 40/100 (F)  |  2 critical, 2 warning, 2 notice
+--------------------------------------------------------------------------------
+
+[1/6] Locks & blocking ....................................... OK  0 finding(s)
+    longest wait 0.0s
+
+[3/6] Index hygiene ..................................... WARNING  3 finding(s)
+
+  WARNING  1 duplicate index pair(s)
+    These indexes have the same columns, operator classes and predicate. Every
+    write pays for both, and only one can ever be chosen by the planner.
+    ┌────────┬─────────────────────┬─────────────────────────┬────────┬─────────────
+    │ table  │ index               │ duplicates              │ size   │ definition
+    ├────────┼─────────────────────┼─────────────────────────┼────────┼─────────────
+    │ orders │ idx_orders_customer │ idx_orders_customer_dup │ 152 KB │ CREATE INDEX…
+    └────────┴─────────────────────┴─────────────────────────┴────────┴─────────────
+    -> Keep the one that backs a constraint or has the better name, then DROP
+       INDEX CONCURRENTLY the other. Verify first with pg_stat_user_indexes.idx_scan.
+
+[4/6] Table bloat ...................................... CRITICAL  2 finding(s)
+
+  CRITICAL  1 bloated table(s)
+    Worst is orders: 667 heap pages against 157 expected from average row width
+    (76.4% above), about 4.0 MB reclaimable inside the table. This is an estimate…
+    ┌────────┬────────┬─────────────┬─────────────┬────────────┬────────────────┬─────────
+    │ table  │ size   │ reclaimable │ rows (est.) │ heap pages │ expected pages │ bloat %
+    ├────────┼────────┼─────────────┼─────────────┼────────────┼────────────────┼─────────
+    │ orders │ 6.4 MB │ 4.0 MB      │       5,000 │ 667        │ 157            │    76.4
+    └────────┴────────┴─────────────┴─────────────┴────────────┴────────────────┴─────────
+    -> VACUUM reuses this space for new rows; VACUUM FULL or pg_repack returns it
+       to the filesystem (pg_repack does not take an exclusive lock).
+
+[6/6] Sequential scan hotspots ......................... WARNING  1 finding(s)
+    Worst is orders (85.7% of reads, 10,000 live rows, 6.4 MB).
+    -> A small 'rows/scan' means many short scans: check for OR conditions or a
+       cast that disables the index.
+```
+
+(Columns abridged for the README; the real tables fit a 110-column terminal.)
+
+## Output formats
+
+| `--format` | Use it for | Notes |
+| --- | --- | --- |
+| `table` (default) | Reading in a terminal | Box-drawing tables, CJK-aware width, colour when stdout is a TTY |
+| `markdown` | GitHub issues, Slack, runbooks | Summary table + one section per check with recommendations |
+| `json` | CI, dashboards, jq | `{"score", "grade", "counts", "checks": [{...,"findings":[{...,"rows"}]}]}` |
+
+`-o report.md` infers `markdown` from the extension; `.json` infers JSON.
+
+## SQL only: `--export-sql` / `--dry-run`
+
+```bash
+db-doctor --engine postgres --checks bloat --export-sql
+```
+
+prints the exact statements the tool would run, with the thresholds already
+baked into the `WHERE` clauses and a comment above each one. That is useful
+when you cannot install anything on the host, when a firewall blocks you, or
+when you want to review the SQL before pointing the tool at production.
+
+## Safety model
+
+* **Read-only.** All twelve statements are `SELECT`/`WITH`. The session runs with
+  `default_transaction_read_only = on` (PostgreSQL) or
+  `SET SESSION TRANSACTION READ ONLY` (MySQL), so a mistake cannot write.
+* **Bounded.** `--statement-timeout` (default 30s) caps every query,
+  `lock_timeout = 10s` stops it queueing behind a DDL lock, and
+  `idle_in_transaction_session_timeout` means a hung run cannot hold anything.
+* **Small.** `LIMIT` on every list, aggregates in the server, no `pg_stat_statements`.
+* **Discreet.** The password is redacted from every message, error and report.
+* A test asserts that no exported statement contains a write keyword.
+
+## Exit codes
+
+| Code | Meaning |
+| ---: | --- |
+| 0 | Clean (notices only) |
+| 1 | At least one warning |
+| 2 | At least one critical finding |
+| 3 | Unexpected error |
+| 4 | Bad arguments / configuration |
+| 5 | Could not connect |
+| 6 | A check could not query the server (permissions, version) |
+
+```bash
+# nightly drift check: fail the job only on critical findings
+db-doctor --dsn "$DSN" --format json -o report.json || [ $? -ne 2 ]
+```
+
+## Thresholds
+
+Every rule is a flag, so a report can be tuned to the instance instead of the
+other way round:
+
+| Flag | Default | Rule it drives |
+| --- | ---: | --- |
+| `--lock-wait-threshold` | 5s | warning at 5s, critical at 30s |
+| `--long-query-threshold` | 60s | long-running query warning; critical at 5× |
+| `--long-xact-threshold` | 300s | open transaction warning; critical at 1h |
+| `--idle-in-xact-threshold` | 300s | idle in transaction warning; critical at 1h |
+| `--cache-hit-threshold` | 99% | warning below 99%, critical below 90% |
+| `--bloat-threshold` | 20% | notice at 20%, warning at 2×, critical at 75% |
+| `--dead-tuple-threshold` | 10% | dead tuple warning; critical at 40% |
+| `--seqscan-threshold` | 80% | share of scans that are sequential |
+| `--seqscan-min-rows` | 10000 | tables smaller than this are ignored |
+| `--min-table-size` | 1 MiB | tables smaller than this are ignored |
+| `--top` | 10 | rows per finding table |
+
+The score is 100 minus 20 per critical, 8 per warning and 2 per notice
+(A ≥ 90, B ≥ 80, C ≥ 65, D ≥ 50). It is a summary, not a target: a single
+critical finding matters more than the number.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    CLI["cli.py<br/>argparse, exit codes"] --> ENG["engine.py<br/>score, grade, report"]
+    ENG --> REG["checks/<br/>registry + 6 checks"]
+    REG --> SQL["sql/postgres.py<br/>sql/mysql.py<br/>read-only SELECTs"]
+    SQL --> DRV["drivers/<br/>psycopg · psycopg2<br/>PyMySQL · mysql-connector"]
+    DRV --> DB[("Database")]
+    ENG --> REN["render/<br/>table · markdown · json"]
+    SQL -. "--export-sql" .-> OUT["SQL bundle"]
+```
+
+```
+db_doctor/
+├── cli.py              argument parsing, exit codes, output file handling
+├── engine.py           runs the checks, scores the report
+├── models.py           QuerySpec, Finding, CheckResult, Report, Thresholds
+├── dsn.py              DSN parsing and password redaction
+├── sqlset.py           the paste-ready SQL bundle
+├── drivers/            optional adapters, imported only when connecting
+├── sql/
+│   ├── postgres.py     all PostgreSQL statements
+│   └── mysql.py        all MySQL statements
+├── checks/             one module per check: queries + judgement
+└── render/             table, markdown, json
+```
+
+Each check is a pair: SQL that returns a **stable row contract** (the same column
+names on both engines) and Python that turns those rows into findings, metrics
+and a recommendation. That separation is why `--export-sql` can print exactly
+what runs, and why adding a check touches three files.
+
+## Verification
+
+```
+$ python -m pytest -q
+120 passed, 11 skipped            # 119 unit tests + 1 integration test that needs no server
+
+$ DB_DOCTOR_TEST_DSN=postgresql://postgres@127.0.0.1:5432/postgres \
+  python -m pytest tests/integration -m integration -v
+12 passed                         # against a real PostgreSQL 16.2
+
+$ python -m pytest --collect-only -q | tail -3
+131 tests collected               # 119 unit + 12 integration
+```
+
+The integration suite builds a schema with real problems — a 20 000 row table
+with dead tuples, a holder transaction that stops `VACUUM`, a three-level lock
+chain, 50 000 rows behind full scans — and asserts the tool finds each one. It
+also executes **every exported statement** on the live server, so the SQL in the
+bundle is verified, not just printed.
+
+```bash
+docker run --rm -d --name dbtest -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16
+DB_DOCTOR_TEST_DSN=postgresql://postgres:postgres@127.0.0.1:5432/postgres \
+  python -m pytest tests/integration -m integration -v
+```
+
+## Design notes and limitations
+
+* **Bloat is an estimate.** Expected heap pages come from `pg_stats` average
+  column widths, the 24-byte tuple header and the real `relpages`. Toast tables,
+  wide nullable columns, `fillfactor` and compressed columns skew it. The report
+  says so and points at `pgstattuple` when a decision depends on the number.
+* **`n_dead_tup` is not a DML counter.** PostgreSQL only refreshes it when a
+  vacuum/analyze pass reports, so the dead-tuple finding means "rows that a
+  vacuum pass left behind or has just counted", not "rows deleted since".
+* **MySQL counts differently.** `performance_schema` counts full-scan *row
+  reads* (PostgreSQL counts scan executions) and `DATA_FREE` is space InnoDB
+  will reuse, not actual fragmentation. The messages state the difference instead
+  of pretending the numbers are comparable.
+* **Unused indexes need time.** A 30-minute-old statistic says nothing. The
+  finding includes how long the counters have been collecting.
+* **No writes, ever.** There is no `--fix`. Recommendations are text; the DBA
+  decides.
+
+## Roadmap
+
+- [ ] `pg_stat_statements` / `performance_schema` statement aggregation (opt-in)
+- [ ] Replication lag and WAL/checkpointer checks
+- [ ] `--watch N` for repeated sampling during an incident
+- [ ] Per-check `--threshold` file (YAML) for fleet-wide defaults
+
+## License
+
+MIT © minidata — see [LICENSE](LICENSE).
+
+---
+
+## 한국어 요약
+
+**db-doctor**는 PostgreSQL 13+와 MySQL 8.0+를 대상으로 하는 **읽기 전용** 장애·성능 진단 CLI입니다.
+장애 대응 때 가장 먼저 확인하는 여섯 가지를 한 명령으로 정리합니다.
+
+| 검사 | 내용 |
+| --- | --- |
+| `locks` | 누가 누구를 막고 있는지, 대기 시간과 락 체인(최상위 블로커까지) |
+| `transactions` | 장기 실행 쿼리, 장기 트랜잭션, `idle in transaction` 세션 |
+| `indexes` | 미사용·중복·선두 컬럼 중복(prefix)·무효(invalid) 인덱스 |
+| `bloat` | 데드 튜플, 회수 가능한 페이지, 마지막 VACUUM 시각 |
+| `cache` | 버퍼 캐시 적중률(DB·테이블), temp 파일, 데드락, 커넥션 포화도 |
+| `seqscan` | 풀스캔 위주로 읽히는 대형 테이블 |
+
+```bash
+pip install ".[postgres]"                 # psycopg 3 (또는 .[mysql] → PyMySQL)
+db-doctor --dsn postgresql://app@db:5432/orders
+db-doctor --dsn "$DATABASE_URL" --checks locks,transactions --format markdown -o 장애보고.md
+db-doctor --engine postgres --export-sql > diag.sql   # DB 연결 없이 진단 SQL만 출력
+```
+
+**안전장치**: 모든 SQL은 `SELECT`이고 세션은 읽기 전용(`default_transaction_read_only`),
+문장별 `statement_timeout`(기본 30초), 비밀번호는 항상 `********`로 가립니다.
+`--export-sql`은 실제 실행되는 SQL을 임계값까지 반영해 그대로 출력하므로,
+운영 서버에 도구를 설치할 수 없을 때 붙여넣어 쓰거나 먼저 검토할 수 있습니다.
+
+**출력**: 터미널 표(기본), Markdown(장애 채널·이슈), JSON(CI).
+**종료 코드**: 0 정상 / 1 경고 / 2 치명적 / 4 설정 오류 / 5 연결 실패 / 6 조회 실패 — CI 게이트로 쓰기 좋습니다.
+
+**검증**: 단위 테스트 117개와 실제 PostgreSQL 16.2 인티그레이션 테스트 12개가 통과합니다.
+인티그레이션 테스트는 데드 튜플·3단 락 체인·풀스캔 테이블을 실제로 만들어 검사하고,
+`--export-sql`로 출력한 **모든 SQL을 실제 서버에서 실행**해 검증합니다.
+
+라이선스는 MIT이며, 코드·문서 어디에도 개인정보나 회사명은 포함하지 않았습니다.
