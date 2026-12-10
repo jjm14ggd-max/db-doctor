@@ -11,7 +11,7 @@ supported drivers is present. Both adapters expose the same tiny interface::
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List
 
 from db_doctor.dsn import Dsn
 from db_doctor.errors import ConfigError, DriverUnavailableError
