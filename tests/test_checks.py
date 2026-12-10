@@ -267,7 +267,7 @@ def test_bloat_ignores_small_tables(ctx):
     findings, _ = registry.BY_KEY["bloat"].analyze(
         {"tables": [_bloat(total_bytes=4096, bloat_pct=90.0)]}, ctx
     )
-    assert [f.title for f in findings] == ["1 table(s) with dead tuples"]
+    assert [f.title for f in findings] == ["1 table with dead tuples"]
 
 
 # ------------------------------------------------------------------------ cache

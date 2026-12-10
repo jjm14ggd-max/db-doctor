@@ -16,7 +16,7 @@ from db_doctor.models import (
 from db_doctor.sql import mysql as my_sql
 from db_doctor.sql import postgres as pg_sql
 from db_doctor.sql import render
-from db_doctor.util import fmt_duration, fmt_number, single_line
+from db_doctor.util import fmt_duration, plural, single_line
 
 COLUMNS = (
     ("blocked_pid", "blocked pid"),
@@ -83,7 +83,7 @@ class LocksCheck(Check):
         root_row = next((r for r in enriched if r["blocker_pid"] == root_pid), longest)
 
         message = (
-            f"{fmt_number(len(blocked_sessions))} session(s) waiting on a lock; "
+            f"{plural(len(blocked_sessions), 'session')} waiting on a lock; "
             f"longest wait {fmt_duration(max_wait)}"
         )
         if root_row is not None:
@@ -93,7 +93,7 @@ class LocksCheck(Check):
                 f", transaction open {fmt_duration(number(root_row, 'blocker_xact_seconds'))}"
                 f", state {text(root_row, 'blocker_state') or 'unknown'})"
             )
-        message += f". {len(root_blockers)} independent lock chain(s)."
+        message += (f". {plural(len(root_blockers), 'independent lock chain', 'independent lock chains')}.")
 
         recommendation = (
             "Work from the root blocker down: it is the only session that must change. "
@@ -118,7 +118,7 @@ class LocksCheck(Check):
 
         finding = Finding(
             severity=severity,
-            title=f"{len(blocked_sessions)} blocked session(s)",
+            title=plural(len(blocked_sessions), "blocked session"),
             message=message,
             recommendation=recommendation,
             columns=COLUMNS,

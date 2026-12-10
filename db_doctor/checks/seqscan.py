@@ -16,7 +16,7 @@ from db_doctor.models import (
 from db_doctor.sql import mysql as my_sql
 from db_doctor.sql import postgres as pg_sql
 from db_doctor.sql import render
-from db_doctor.util import fmt_bytes, fmt_number
+from db_doctor.util import fmt_bytes, fmt_number, plural
 
 COLUMNS = (
     ("table_name", "table"),
@@ -94,7 +94,7 @@ class SeqScanCheck(Check):
 
         finding = Finding(
             severity=severity,
-            title=f"{fmt_number(len(flagged))} sequential-scan hotspot(s)",
+            title=plural(len(flagged), "sequential-scan hotspot"),
             message=message,
             recommendation=recommendation,
             columns=COLUMNS,

@@ -16,7 +16,7 @@ from db_doctor.models import (
 from db_doctor.sql import mysql as my_sql
 from db_doctor.sql import postgres as pg_sql
 from db_doctor.sql import render
-from db_doctor.util import fmt_bytes, fmt_number
+from db_doctor.util import fmt_bytes, fmt_number, plural
 
 DEAD_COLUMNS = (
     ("table_name", "table"),
@@ -82,7 +82,7 @@ class BloatCheck(Check):
             severity = SEVERITY_CRITICAL if number(worst, "dead_pct") >= 40 else SEVERITY_WARNING
             findings.append(Finding(
                 severity=severity,
-                title=f"{fmt_number(len(dead_tables))} table(s) with dead tuples",
+                title=f"{plural(len(dead_tables), 'table')} with dead tuples",
                 message=(
                     f"Worst is {text(worst, 'table_name')}: "
                     f"{fmt_number(integer(worst, 'dead_rows'))} dead rows "
@@ -149,7 +149,7 @@ class BloatCheck(Check):
                 columns = BLOAT_COLUMNS
             findings.append(Finding(
                 severity=severity,
-                title=f"{fmt_number(len(bloated))} bloated table(s)",
+                title=plural(len(bloated), "bloated table"),
                 message=message,
                 recommendation=recommendation,
                 columns=columns,

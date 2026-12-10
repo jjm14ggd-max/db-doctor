@@ -16,7 +16,7 @@ from db_doctor.models import (
 from db_doctor.sql import mysql as my_sql
 from db_doctor.sql import postgres as pg_sql
 from db_doctor.sql import render
-from db_doctor.util import fmt_age, fmt_bytes, fmt_number
+from db_doctor.util import fmt_age, fmt_bytes, fmt_number, plural
 
 UNUSED_COLUMNS = (
     ("table_name", "table"),
@@ -89,7 +89,7 @@ class IndexesCheck(Check):
         if invalid:
             findings.append(Finding(
                 severity=SEVERITY_CRITICAL,
-                title=f"{fmt_number(len(invalid))} invalid index(es)",
+                title=plural(len(invalid), "invalid index", "invalid indexes"),
                 message=("An invalid index is still maintained on every INSERT/UPDATE but "
                          "ignored by the planner: pure write overhead, and any query that "
                          "relies on it silently runs without it."),
@@ -108,7 +108,7 @@ class IndexesCheck(Check):
                 wasted += integer(row, "duplicate_bytes") or integer(row, "index_bytes")
             findings.append(Finding(
                 severity=SEVERITY_WARNING,
-                title=f"{fmt_number(len(duplicates))} duplicate index pair(s)",
+                title=plural(len(duplicates), "duplicate index pair"),
                 message=("These indexes have the same columns, operator classes and predicate. "
                          "Every write pays for both, and only one can ever be chosen by the "
                          "planner."
@@ -143,7 +143,7 @@ class IndexesCheck(Check):
                             "recently (new feature, seasonal report, month-end job).")
             findings.append(Finding(
                 severity=severity,
-                title=f"{fmt_number(len(unused))} unused index(es)",
+                title=plural(len(unused), "unused index", "unused indexes"),
                 message=message,
                 recommendation=("Confirm the index does not serve a rare but critical query "
                                 "(month-end report, admin screen), then DROP INDEX CONCURRENTLY. "
@@ -158,7 +158,7 @@ class IndexesCheck(Check):
         if prefix:
             findings.append(Finding(
                 severity=SEVERITY_NOTICE,
-                title=f"{fmt_number(len(prefix))} prefix-redundant index(es)",
+                title=plural(len(prefix), "prefix-redundant index", "prefix-redundant indexes"),
                 message=("These non-unique indexes repeat the leading columns of a longer index "
                          "on the same table, so the longer index already answers their lookups."),
                 recommendation=("Drop the shorter index unless it is kept deliberately for a "

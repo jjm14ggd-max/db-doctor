@@ -101,7 +101,7 @@ Score 40/100 (F)  |  2 critical, 2 warning, 2 notice
 
 [3/6] Index hygiene ..................................... WARNING  3 finding(s)
 
-  WARNING  1 duplicate index pair(s)
+  WARNING  1 duplicate index pair
     These indexes have the same columns, operator classes and predicate. Every
     write pays for both, and only one can ever be chosen by the planner.
     ┌────────┬─────────────────────┬─────────────────────────┬────────┬─────────────
@@ -114,7 +114,7 @@ Score 40/100 (F)  |  2 critical, 2 warning, 2 notice
 
 [4/6] Table bloat ...................................... CRITICAL  2 finding(s)
 
-  CRITICAL  1 bloated table(s)
+  CRITICAL  1 bloated table
     Worst is orders: 667 heap pages against 157 expected from average row width
     (76.4% above), about 4.0 MB reclaimable inside the table. This is an estimate…
     ┌────────┬────────┬─────────────┬─────────────┬────────────┬────────────────┬─────────
@@ -131,7 +131,9 @@ Score 40/100 (F)  |  2 critical, 2 warning, 2 notice
        cast that disables the index.
 ```
 
-(Columns abridged for the README; the real tables fit a 110-column terminal.)
+(Columns abridged for the README; the real tables fit a 110-column terminal. A
+full Markdown report generated from a demo database — including a three-level
+lock chain — is in [docs/sample-report.md](docs/sample-report.md).)
 
 ## Output formats
 

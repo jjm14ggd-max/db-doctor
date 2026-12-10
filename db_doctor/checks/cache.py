@@ -16,7 +16,7 @@ from db_doctor.models import (
 from db_doctor.sql import mysql as my_sql
 from db_doctor.sql import postgres as pg_sql
 from db_doctor.sql import render
-from db_doctor.util import fmt_bytes, fmt_number
+from db_doctor.util import fmt_bytes, fmt_number, plural
 
 TABLE_COLUMNS = (
     ("table_name", "table"),
@@ -115,7 +115,7 @@ class CacheCheck(Check):
         if cold:
             findings.append(Finding(
                 severity=SEVERITY_NOTICE,
-                title=f"{fmt_number(len(cold))} table(s) read mostly from disk",
+                title=f"{plural(len(cold), 'table')} read mostly from disk",
                 message=("These tables miss the cache on most heap reads: for them every scan "
                          "costs physical I/O, so a missing index hurts twice."),
                 recommendation=("Check the access path for these tables (seqscan check), and consider "

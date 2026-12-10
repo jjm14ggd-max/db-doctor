@@ -15,7 +15,7 @@ from db_doctor.models import (
 from db_doctor.sql import mysql as my_sql
 from db_doctor.sql import postgres as pg_sql
 from db_doctor.sql import render
-from db_doctor.util import fmt_duration, fmt_number
+from db_doctor.util import fmt_duration, plural
 
 COLUMNS = (
     ("pid", "pid"),
@@ -71,7 +71,7 @@ class TransactionsCheck(Check):
             age = max(oldest["xact_seconds"], oldest["query_seconds"], oldest["state_seconds"])
             finding = Finding(
                 severity=severity,
-                title=f"{fmt_number(len(items))} session(s): {ISSUE_LABELS.get(issue, issue)}",
+                title=f"{plural(len(items), 'session')}: {ISSUE_LABELS.get(issue, issue)}",
                 message=(
                     f"Oldest is pid {integer(oldest, 'pid')} "
                     f"({text(oldest, 'user') or 'unknown user'} / {text(oldest, 'app') or 'no app name'}), "

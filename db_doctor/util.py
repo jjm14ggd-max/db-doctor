@@ -115,6 +115,13 @@ def fmt_duration(seconds: Any) -> str:
     return f"{total / 86400:.1f}d"
 
 
+def plural(count: Any, singular: str, plural_form: str | None = None) -> str:
+    """2, 'index' -> '2 indexes'; 1, 'index' -> '1 index'."""
+    number = as_int(count)
+    word = singular if number == 1 else (plural_form or f"{singular}s")
+    return f"{number:,} {word}"
+
+
 def fmt_age(seconds: Any) -> str:
     """Spelled-out age for prose: '30 days', '6 hours', '12 minutes'."""
     total = as_float(seconds)
