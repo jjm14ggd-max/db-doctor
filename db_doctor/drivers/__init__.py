@@ -77,4 +77,4 @@ def _libpq_conninfo(params: dict) -> str:
     return " ".join(parts)
 
 
-__all__ = ["connect", "available_drivers", "ensure_driver", "Optional"]
+__all__ = ["connect", "available_drivers", "ensure_driver"]

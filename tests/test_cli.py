@@ -44,7 +44,7 @@ def test_export_to_file(tmp_path, capsys):
     target = tmp_path / "diag.sql"
     assert cli.main(["--export-sql", "-o", str(target)]) == 0
     assert target.read_text(encoding="utf-8").startswith("-- ---")
-    assert "report written" in capsys.readouterr().err
+    assert "SQL bundle written" in capsys.readouterr().err
 
 
 def test_missing_dsn_is_a_config_error(capsys, monkeypatch):

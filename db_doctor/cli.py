@@ -140,14 +140,14 @@ def infer_format(args: argparse.Namespace) -> str:
     return "table"
 
 
-def _emit(text: str, output: Optional[str]) -> None:
+def _emit(text: str, output: Optional[str], kind: str = "report") -> None:
     if output:
         directory = os.path.dirname(os.path.abspath(output))
         if directory and not os.path.isdir(directory):
             os.makedirs(directory, exist_ok=True)
         with open(output, "w", encoding="utf-8") as handle:
             handle.write(text)
-        print(f"{PROG}: report written to {output}", file=sys.stderr)
+        print(f"{PROG}: {kind} written to {output}", file=sys.stderr)
     else:
         sys.stdout.write(text if text.endswith("\n") else text + "\n")
 
@@ -170,7 +170,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.export_sql or args.dry_run:
         engine = normalize_engine(args.engine or os.environ.get(ENV_ENGINE)) or "postgres"
         ctx = Context(engine=engine, thresholds=thresholds, server_version="(offline)")
-        _emit(export_sql(selected, ctx, runner.now_iso()), args.output)
+        _emit(export_sql(selected, ctx, runner.now_iso()), args.output, kind="SQL bundle")
         return 0
 
     color = {"auto": None, "always": True, "never": False}[args.color]

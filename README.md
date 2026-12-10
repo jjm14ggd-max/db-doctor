@@ -158,7 +158,7 @@ when you want to review the SQL before pointing the tool at production.
 
 ## Safety model
 
-* **Read-only.** All twelve statements are `SELECT`/`WITH`. The session runs with
+* **Read-only.** Every statement is a `SELECT`/`WITH`. The session runs with
   `default_transaction_read_only = on` (PostgreSQL) or
   `SET SESSION TRANSACTION READ ONLY` (MySQL), so a mistake cannot write.
 * **Bounded.** `--statement-timeout` (default 30s) caps every query,
@@ -251,7 +251,7 @@ $ DB_DOCTOR_TEST_DSN=postgresql://postgres@127.0.0.1:5432/postgres \
   python -m pytest tests/integration -m integration -v
 12 passed                         # against a real PostgreSQL 16.2
 
-$ python -m pytest --collect-only -q | tail -3
+$ python -m pytest --collect-only
 131 tests collected               # 119 unit + 12 integration
 ```
 
