@@ -88,6 +88,14 @@ The DSN can also come from `DB_DOCTOR_DSN`, and the engine from `--engine` or
 the URL scheme. Passwords are never echoed: every message prints the DSN with
 the password replaced by `********`.
 
+### Privileges
+
+A monitoring role is enough. On PostgreSQL, `pg_monitor` (or `pg_read_all_stats`
+if you want other sessions' query text) is recommended; on MySQL, `PROCESS` plus
+`SELECT` on `performance_schema`. Without it the tool still runs — other
+sessions' queries simply show up with empty text — and the session itself only
+needs `CONNECT` plus read access to catalogs and statistics views.
+
 ## Sample output
 
 ```
