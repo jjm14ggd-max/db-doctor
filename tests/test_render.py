@@ -81,7 +81,7 @@ def test_color_can_be_forced():
 
 def test_korean_text_keeps_table_aligned():
     finding = Finding(
-        severity=SEVERITY_NOTICE,
+        severity="notice",
         title="주문 테이블 점검",
         message="인덱스가 사용되지 않았습니다",
         columns=(("table_name", "테이블"), ("index_name", "인덱스")),
@@ -127,6 +127,45 @@ def test_json_is_parseable_and_complete():
     assert check["status"] == "critical"
     assert check["findings"][0]["rows"][0]["blocked_pid"] == 30
     assert check["findings"][0]["columns"][0]["label"] == "blocked pid"
+
+
+def test_html_is_self_contained_and_structured():
+    text = render_report(_sample(), "html")
+    assert text.startswith("<!DOCTYPE html>")
+    assert "<title>db-doctor report — PostgreSQL 16.2 — 10.0.0.5:5432/demo</title>" in text
+    assert "<style>" in text and "<script" not in text
+    assert "Summary" in text
+    assert '<section class="check" id="check-locks">' in text
+    assert 'class="pill critical">CRITICAL' in text
+    assert "Cancel the root blocker first." in text
+    assert 'class="score critical"' in text
+    assert "72" in text and "GRADE C" in text
+    text.encode("utf-8")  # valid UTF-8, no surrogates
+
+
+def test_html_escapes_page_content():
+    finding = Finding(
+        severity="warning",
+        title="<script>alert('x')</script>",
+        message="a table name has <b>markup</b> & an ampersand",
+        columns=(("table_name", "table"),),
+        rows=[{"table_name": '<img src=x onerror="boom">'}],
+    )
+    text = render_report(
+        _report([CheckResult(key="indexes", title="Index hygiene", findings=[finding])]), "html"
+    )
+    assert "<script>alert" not in text
+    assert "&lt;script&gt;alert" in text
+    assert "&lt;b&gt;markup&lt;/b&gt; &amp; an ampersand" in text
+    assert "<img src=x" not in text and "&lt;img" in text
+
+
+def test_html_marks_numeric_columns_and_errors():
+    result = CheckResult(key="cache", title="Buffer cache", status="error", error="permission denied")
+    text = render_report(_report([result]), "html")
+    assert "Query failed: permission denied" in text
+    assert 'class="pill error"' in text
+    assert 'class="score ok"' in text
 
 
 def test_render_report_rejects_unknown_format():

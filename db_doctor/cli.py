@@ -61,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
                            help="rows per finding table (default: 10)")
 
     output = parser.add_argument_group("output")
-    output.add_argument("--format", choices=("table", "markdown", "json"),
+    output.add_argument("--format", choices=("table", "markdown", "json", "html"),
                         help="output format (default: table, or inferred from -o extension)")
     output.add_argument("-o", "--output", metavar="PATH", help="write the report to a file")
     output.add_argument("--color", choices=("auto", "always", "never"), default="auto")
@@ -137,6 +137,8 @@ def infer_format(args: argparse.Namespace) -> str:
             return "markdown"
         if lowered.endswith(".json"):
             return "json"
+        if lowered.endswith((".html", ".htm")):
+            return "html"
     return "table"
 
 

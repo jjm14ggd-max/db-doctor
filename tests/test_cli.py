@@ -76,6 +76,7 @@ def test_infer_format_from_output_extension():
     parser = cli.build_parser()
     assert cli.infer_format(parser.parse_args(["-o", "report.md"])) == "markdown"
     assert cli.infer_format(parser.parse_args(["-o", "report.json"])) == "json"
+    assert cli.infer_format(parser.parse_args(["-o", "report.html"])) == "html"
     assert cli.infer_format(parser.parse_args(["-o", "report.txt"])) == "table"
     assert cli.infer_format(parser.parse_args(["--format", "json"])) == "json"
 

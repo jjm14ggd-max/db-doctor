@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>db-doctor report — PostgreSQL 16.2 — 127.0.0.1:55432/postgres</title>
+<style>:root {
+  --bg: #ffffff;
+  --fg: #1b1f24;
+  --muted: #57606a;
+  --line: #d0d7de;
+  --panel: #f6f8fa;
+  --critical: #b42318;
+  --critical-bg: #fdecea;
+  --warning: #9a6700;
+  --warning-bg: #fff8e1;
+  --notice: #0550ae;
+  --notice-bg: #eaf2fd;
+  --ok: #1a7f37;
+  --ok-bg: #e9f7ec;
+  --error: #8250df;
+  --error-bg: #f3eefc;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #9198a1;
+    --line: #30363d;
+    --panel: #161b22;
+    --critical: #ff7b72;
+    --critical-bg: #3d1518;
+    --warning: #d29922;
+    --warning-bg: #33260a;
+    --notice: #6cb6ff;
+    --notice-bg: #0d2440;
+    --ok: #56d364;
+    --ok-bg: #10281a;
+    --error: #d2a8ff;
+    --error-bg: #251a3a;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 2rem 1.25rem 4rem;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR",
+        Helvetica, Arial, sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; }
+h1 { font-size: 1.6rem; margin: .15rem 0 .35rem; letter-spacing: -.01em; }
+h2 { font-size: 1.15rem; margin: 0 0 .35rem; }
+h3 { font-size: 1rem; margin: 1.4rem 0 .45rem; }
+p { margin: .35rem 0; }
+a { color: var(--notice); }
+.eyebrow {
+  margin: 0; color: var(--muted); font-size: .78rem;
+  text-transform: uppercase; letter-spacing: .08em;
+}
+.target { color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.head {
+  display: flex; flex-wrap: wrap; gap: 1.25rem;
+  align-items: flex-start; justify-content: space-between;
+  padding-bottom: 1.1rem; border-bottom: 1px solid var(--line); margin-bottom: 1.25rem;
+}
+.facts { margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: .9rem; }
+.facts li { margin: .1rem 0; }
+.facts strong { color: var(--fg); font-weight: 600; }
+.score {
+  min-width: 8.5rem; padding: .7rem 1rem; border: 1px solid var(--line);
+  border-radius: .6rem; background: var(--panel); text-align: center;
+}
+.score .value { font-size: 2.1rem; font-weight: 700; line-height: 1; }
+.score .max { color: var(--muted); font-size: .85rem; }
+.score .grade { display: block; margin-top: .3rem; font-size: .78rem; letter-spacing: .06em; }
+.score.critical { background: var(--critical-bg); border-color: var(--critical); color: var(--critical); }
+.score.warning { background: var(--warning-bg); border-color: var(--warning); color: var(--warning); }
+.score.notice { background: var(--notice-bg); border-color: var(--notice); color: var(--notice); }
+.score.ok { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
+.pill {
+  display: inline-block; padding: .1rem .5rem; border-radius: 999px;
+  border: 1px solid currentColor; font-size: .72rem; font-weight: 700;
+  letter-spacing: .05em; vertical-align: middle;
+}
+.pill.critical { color: var(--critical); background: var(--critical-bg); }
+.pill.warning { color: var(--warning); background: var(--warning-bg); }
+.pill.notice { color: var(--notice); background: var(--notice-bg); }
+.pill.ok { color: var(--ok); background: var(--ok-bg); }
+.pill.error { color: var(--error); background: var(--error-bg); }
+.pill.skipped { color: var(--muted); background: var(--panel); }
+table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+th, td { border: 1px solid var(--line); padding: .4rem .55rem; text-align: left; vertical-align: top; }
+th { background: var(--panel); font-weight: 600; white-space: nowrap; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--panel) 45%, transparent); }
+.scroll { overflow-x: auto; margin: .5rem 0 .3rem; }
+.check {
+  margin: 2rem 0 0; padding-top: 1.25rem; border-top: 1px solid var(--line);
+}
+.check-head { display: flex; flex-wrap: wrap; gap: .6rem; align-items: baseline; }
+.check-head .index { color: var(--muted); font-variant-numeric: tabular-nums; }
+.purpose { color: var(--muted); font-style: italic; }
+.finding {
+  margin: .9rem 0; padding: .75rem .95rem; border-left: 4px solid var(--line);
+  background: var(--panel); border-radius: 0 .4rem .4rem 0;
+}
+.finding.critical { border-left-color: var(--critical); }
+.finding.warning { border-left-color: var(--warning); }
+.finding.notice { border-left-color: var(--notice); }
+.finding.info { border-left-color: var(--muted); }
+.finding h4 { margin: 0 0 .35rem; font-size: .95rem; }
+.finding h4 .pill { margin-right: .45rem; }
+.reco {
+  margin-top: .6rem; padding: .55rem .7rem; border-radius: .35rem;
+  border: 1px dashed var(--line); background: var(--bg); font-size: .9rem;
+}
+.reco b { letter-spacing: .03em; }
+.muted { color: var(--muted); }
+.rows-note { color: var(--muted); font-size: .8rem; margin: .15rem 0 0; }
+blockquote {
+  margin: .5rem 0; padding: .45rem .75rem; border-left: 3px solid var(--error);
+  background: var(--error-bg); color: var(--error); border-radius: 0 .3rem .3rem 0;
+}
+details { margin-top: .55rem; }
+summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+dl.metrics { display: grid; grid-template-columns: max-content 1fr; gap: .15rem .9rem;
+  margin: .5rem 0 0; font-size: .85rem; }
+dl.metrics dt { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+dl.metrics dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+footer {
+  margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--line);
+  color: var(--muted); font-size: .82rem;
+}
+@media print {
+  body { padding: 0; font-size: 11pt; }
+  .finding, .check { break-inside: avoid; }
+  .scroll { overflow: visible; }
+  details { display: block; }
+  details > summary { display: none; }
+}</style>
+</head>
+<body>
+<main>
+<header class="head">
+<div>
+<p class="eyebrow">db-doctor 0.1.1 · read-only diagnostics</p>
+<h1>PostgreSQL 16.2</h1>
+<p class="target">127.0.0.1:55432/postgres</p>
+<ul class="facts">
+<li>Session user <strong>postgres</strong></li>
+<li>Generated <strong>2026-12-11 07:50:13 +09:00</strong></li>
+<li>Duration <strong>0.0s</strong></li>
+<li>Session <strong>read-only</strong></li>
+<li>Findings <strong>2 critical, 5 warning, 2 notice</strong></li>
+</ul>
+</div>
+<div class="score critical"><span class="value">16</span><span class="max">/100</span><span class="grade">GRADE F · CRITICAL</span></div>
+</header>
+<section>
+<h2>Summary</h2>
+<div class="scroll"><table>
+<thead><tr><th class="num">#</th><th>Check</th><th>Status</th><th class="num">Findings</th><th>Key metric</th></tr></thead><tbody>
+<tr><td class="num">1</td><td>Locks &amp; blocking</td><td><span class="pill warning">WARNING</span></td><td class="num">1</td><td>longest wait 4.1s</td></tr>
+<tr><td class="num">2</td><td>Long-running transactions</td><td><span class="pill warning">WARNING</span></td><td class="num">2</td><td>open/long sessions 4</td></tr>
+<tr><td class="num">3</td><td>Index hygiene</td><td><span class="pill warning">WARNING</span></td><td class="num">3</td><td>unused indexes 5</td></tr>
+<tr><td class="num">4</td><td>Table bloat</td><td><span class="pill critical">CRITICAL</span></td><td class="num">2</td><td>max bloat 76.4%</td></tr>
+<tr><td class="num">5</td><td>Buffer cache &amp; connections</td><td><span class="pill ok">OK</span></td><td class="num">0</td><td>cache hit 99.5%</td></tr>
+<tr><td class="num">6</td><td>Sequential scan hotspots</td><td><span class="pill warning">WARNING</span></td><td class="num">1</td><td>hotspot tables 1</td></tr>
+</tbody></table></div>
+</section>
+<section class="check" id="check-locks">
+<div class="check-head">
+<h2><span class="index">1.</span> Locks &amp; blocking</h2>
+<span class="pill warning">WARNING</span>
+</div>
+<p class="purpose">Sessions waiting on a lock, and the session that blocks them.</p>
+<article class="finding warning">
+<h4><span class="pill warning">WARNING</span>2 blocked sessions</h4>
+<p>2 sessions waiting on a lock; longest wait 4.1s, root blocker pid 23 (postgres, transaction open 4.1s, state idle in transaction). 1 independent lock chain.</p>
+<div class="scroll"><table>
+<thead><tr>
+<th class="num">blocked pid</th>
+<th class="num">waiting</th>
+<th class="num">blocker pid</th>
+<th>lock mode</th>
+<th>object</th>
+<th class="num">blocker txn</th>
+<th>blocker state</th>
+<th>chain</th>
+<th>blocked query</th>
+</tr></thead><tbody>
+<tr>
+<td class="num">26</td>
+<td class="num">4.1s</td>
+<td class="num">23</td>
+<td>ShareLock</td>
+<td>xid 3053</td>
+<td class="num">4.1s</td>
+<td>idle in transaction</td>
+<td>23 -&gt; 26</td>
+<td>UPDATE dbdoc.orders SET status=&#x27;c2&#x27; WHERE id=19999</td>
+</tr>
+<tr>
+<td class="num">29</td>
+<td class="num">3.1s</td>
+<td class="num">26</td>
+<td>ShareLock</td>
+<td>xid 3054</td>
+<td class="num">4.1s</td>
+<td>active</td>
+<td>23 -&gt; 26 -&gt; 29</td>
+<td>UPDATE dbdoc.orders SET status=&#x27;c3&#x27; WHERE id=19998</td>
+</tr>
+</tbody></table></div>
+<p class="rows-note">2 row(s) shown.</p>
+<p class="reco"><b>Recommendation:</b> Work from the root blocker down: it is the only session that must change. Inspect it with SELECT * FROM pg_stat_activity WHERE pid = &lt;pid&gt;, then pg_cancel_backend(&lt;pid&gt;) to abort just its statement or pg_terminate_backend(&lt;pid&gt;) to end the session. Then remove the cause: keep transactions short, never wait for user input or an external API inside a transaction, and always take locks in the same order.</p>
+</article>
+<details><summary>Metrics</summary><dl class="metrics">
+<dt>blocked_sessions</dt><dd>2</dd>
+<dt>lock_chains</dt><dd>1</dd>
+<dt>max_wait_seconds</dt><dd>4.1s</dd>
+<dt>root_blockers</dt><dd>[23]</dd>
+</dl></details>
+</section>
+<section class="check" id="check-transactions">
+<div class="check-head">
+<h2><span class="index">2.</span> Long-running transactions</h2>
+<span class="pill warning">WARNING</span>
+</div>
+<p class="purpose">Transactions and statements that stay open too long, including idle-in-transaction.</p>
+<article class="finding warning">
+<h4><span class="pill warning">WARNING</span>3 sessions: long-running query</h4>
+<p>Oldest is pid 26 (postgres / no app name), open for 4.1s. A long statement holds its snapshot, competes for I/O and may be taken down by a statement_timeout or deploy restart anyway.</p>
+<div class="scroll"><table>
+<thead><tr>
+<th class="num">pid</th>
+<th>issue</th>
+<th>state</th>
+<th class="num">txn age</th>
+<th class="num">state age</th>
+<th class="num">query age</th>
+<th>user</th>
+<th>app</th>
+<th>query</th>
+</tr></thead><tbody>
+<tr>
+<td class="num">26</td>
+<td>long running query</td>
+<td>active</td>
+<td class="num">4.1s</td>
+<td class="num">4.1s</td>
+<td class="num">4.1s</td>
+<td>postgres</td>
+<td>-</td>
+<td>UPDATE dbdoc.orders SET status=&#x27;c2&#x27; WHERE id=19999</td>
+</tr>
+<tr>
+<td class="num">28</td>
+<td>long running query</td>
+<td>active</td>
+<td class="num">3.6s</td>
+<td class="num">3.6s</td>
+<td class="num">3.6s</td>
+<td>postgres</td>
+<td>-</td>
+<td>SELECT pg_sleep($1)</td>
+</tr>
+<tr>
+<td class="num">29</td>
+<td>long running query</td>
+<td>active</td>
+<td class="num">3.1s</td>
+<td class="num">3.1s</td>
+<td class="num">3.1s</td>
+<td>postgres</td>
+<td>-</td>
+<td>UPDATE dbdoc.orders SET status=&#x27;c3&#x27; WHERE id=19998</td>
+</tr>
+</tbody></table></div>
+<p class="rows-note">3 row(s) shown.</p>
+<p class="reco"><b>Recommendation:</b> Check the plan (EXPLAIN (ANALYZE, BUFFERS)), then look for a missing index, a bad row estimate or a batch job that should run in chunks. Consider statement_timeout for the application role.</p>
+</article>
+<article class="finding warning">
+<h4><span class="pill warning">WARNING</span>1 session: idle in transaction</h4>
+<p>Oldest is pid 23 (postgres / no app name), open for 4.1s. An idle transaction keeps its snapshot and row versions alive: VACUUM cannot clean up and every other session pays for it.</p>
+<div class="scroll"><table>
+<thead><tr>
+<th class="num">pid</th>
+<th>issue</th>
+<th>state</th>
+<th class="num">txn age</th>
+<th class="num">state age</th>
+<th class="num">query age</th>
+<th>user</th>
+<th>app</th>
+<th>query</th>
+</tr></thead><tbody>
+<tr>
+<td class="num">23</td>
+<td>idle in transaction</td>
+<td>idle in transaction</td>
+<td class="num">4.1s</td>
+<td class="num">4.1s</td>
+<td class="num">4.1s</td>
+<td>postgres</td>
+<td>-</td>
+<td>UPDATE dbdoc.orders SET status=&#x27;c1&#x27; WHERE id=19999</td>
+</tr>
+</tbody></table></div>
+<p class="rows-note">1 row(s) shown.</p>
+<p class="reco"><b>Recommendation:</b> Find the code path that opens a transaction and then waits (user input, HTTP call, sleep). Commit or roll back before the wait, and set idle_in_transaction_session_timeout as a safety net.</p>
+</article>
+<details><summary>Metrics</summary><dl class="metrics">
+<dt>sessions</dt><dd>4</dd>
+<dt>oldest_xact_seconds</dt><dd>4.1s</dd>
+<dt>by_issue</dt><dd>{&#x27;long running query&#x27;: 3, &#x27;idle in transaction&#x27;: 1}</dd>
+</dl></details>
+</section>
+<section class="check" id="check-indexes">
+<div class="check-head">
+<h2><span class="index">3.</span> Index hygiene</h2>
+<span class="pill warning">WARNING</span>
+</div>
+<p class="purpose">Unused, duplicate, prefix-redundant and invalid indexes.</p>
+<article class="finding warning">
+<h4><span class="pill warning">WARNING</span>1 duplicate index pair</h4>
+<p>These indexes have the same columns, operator classes and predicate. Every write pays for both, and only one can ever be chosen by the planner. Roughly 152 KB of write amplification.</p>
+<div class="scroll"><table>
+<thead><tr>
+<th>table</th>
+<th>index</th>
+<th>duplicates</th>
+<th class="num">size</th>
+<th>definition</th>
+</tr></thead><tbody>
+<tr>
+<td>orders</td>
+<td>idx_orders_customer</td>
+<td>idx_orders_customer_dup</td>
+<td class="num">152 KB</td>
+<td>CREATE INDEX idx_orders_customer ON dbdoc.orders USING btree (customer_id)</td>
+</tr>
+</tbody></table></div>
+<p class="rows-note">1 row(s) shown.</p>
+<p class="reco"><b>Recommendation:</b> Keep the one that backs a constraint or has the better name, then DROP INDEX CONCURRENTLY the other. Verify first with pg_stat_user_indexes.idx_scan.</p>
+</article>
+<article class="finding notice">
+<h4><span class="pill notice">NOTICE</span>5 unused indexes</h4>
+<p>5 index(es) have never served a read, holding 760 KB of disk and write cost. The counters have been collecting for 5 seconds, so an index is only truly unused if the workload has not changed recently (new feature, seasonal report, month-end job).</p>
+<div class="scroll"><table>
+<thead><tr>
+<th>table</th>
+<th>index</th>
+<th class="num">scans</th>
+<th class="num">size</th>
+<th>definition</th>
+</tr></thead><tbody>
+<tr>
+<td>orders</td>
+<td>idx_orders_status</td>
+<td class="num">0</td>
+<td class="num">152 KB</td>
+<td>CREATE INDEX idx_orders_status ON dbdoc.orders USING btree (status)</td>
+</tr>
+<tr>
+<td>orders</td>
+<td>idx_orders_created</td>
+<td class="num">0</td>
+<td class="num">152 KB</td>
+<td>CREATE INDEX idx_orders_created ON dbdoc.orders USING btree (created_at)</td>
+</tr>
+<tr>
+<td>orders</td>
+<td>idx_orders_customer_dup</td>
+<td class="num">0</td>
+<td class="num">152 KB</td>
+<td>CREATE INDEX idx_orders_customer_dup ON dbdoc.orders USING btree (customer_id)</td>
+</tr>
+<tr>
+<td>orders</td>
+<td>idx_orders_customer</td>
+<td class="num">0</td>
+<td class="num">152 KB</td>
+<td>CREATE INDEX idx_orders_customer ON dbdoc.orders USING btree (customer_id)</td>
+</tr>
+<tr>
+<td>orders</td>
+<td>idx_orders_customer_status</td>
+<td class="num">0</td>
+<td class="num">152 KB</td>
+<td>CREATE INDEX idx_orders_customer_status ON dbdoc.orders USING btree (customer_id, status)</td>
+</tr>
+</tbody></table></div>
+<p class="rows-note">5 row(s) shown.</p>
+<p class="reco"><b>Recommendation:</b> Confirm the index does not serve a rare but critical query (month-end report, admin screen), then DROP INDEX CONCURRENTLY. Re-check after one full business cycle.</p>
+</article>
+<article class="finding notice">
+<h4><span class="pill notice">NOTICE</span>2 prefix-redundant indexes</h4>
+<p>These non-unique indexes repeat the leading columns of a longer index on the same table, so the longer index already answers their lookups.</p>
+<div class="scroll"><table>
+<thead><tr>
+<th>table</th>
+<th>redundant index</th>
+<th>covered by</th>
+<th class="num">cols</th>
+<th class="num">covered cols</th>
+<th>definition</th>
+</tr></thead><tbody>
+<tr>
+<td>orders</td>
+<td>idx_orders_customer</td>
+<td>idx_orders_customer_status</td>
+<td class="num">1</td>
+<td class="num">2</td>
+<td>CREATE INDEX idx_orders_customer ON dbdoc.orders USING btree (customer_id)</td>
+</tr>
+<tr>
+<td>orders</td>
+<td>idx_orders_customer_dup</td>
+<td>idx_orders_customer_status</td>
+<td class="num">1</td>
+<td class="num">2</td>
+<td>CREATE INDEX idx_orders_customer_dup ON dbdoc.orders USING btree (customer_id)</td>
+</tr>
+</tbody></table></div>
+<p class="rows-note">2 row(s) shown.</p>
+<p class="reco"><b>Recommendation:</b> Drop the shorter index unless it is kept deliberately for a smaller index footprint or a hot index-only scan.</p>
+</article>
+<details><summary>Metrics</summary><dl class="metrics">
+<dt>invalid_count</dt><dd>0</dd>
+<dt>duplicate_count</dt><dd>1</dd>
+<dt>duplicate_wasted_bytes</dt><dd>152 KB</dd>
+<dt>unused_count</dt><dd>5</dd>
+<dt>unused_bytes</dt><dd>760 KB</dd>
+<dt>prefix_count</dt><dd>2</dd>
+</dl></details>
+</section>
+<section class="check" id="check-bloat">
+<div class="check-head">
+<h2><span class="index">4.</span> Table bloat</h2>
+<span class="pill critical">CRITICAL</span>
+</div>
+<p class="purpose">Dead tuples and reclaimable space per table (estimate, no extension needed).</p>
+<article class="finding critical">
+<h4><span class="pill critical">CRITICAL</span>1 table with dead tuples</h4>
+<p>Worst is orders: 15,000 dead rows (60.0% of 10,000 live) still inside the table. Rows that survive vacuum passes almost always mean an old transaction or a replication slot is holding back the xmin horizon; if the table is simply vacuumed too rarely, the count only lags behind.</p>
+<div class="scroll"><table>
+<thead><tr>
+<th>table</th>
+<th class="num">size</th>
+<th class="num">live rows</th>
+<th class="num">dead rows</th>
+<th class="num">dead %</th>
+<th>last autovacuum</th>
+<th>last vacuum</th>
+</tr></thead><tbody>
+<tr>
+<td>orders</td>
+<td class="num">6.4 MB</td>
+<td class="num">10,000</td>
+<td class="num">15,000</td>
+<td class="num">60.0</td>
+<td>-</td>
+<td>-</td>
+</tr>
+</tbody></table></div>
+<p class="rows-note">1 row(s) shown.</p>
+<p class="reco"><b>Recommendation:</b> Find the oldest transaction (transactions check) or idle replication slot and end it, then VACUUM (VERBOSE) and watch &#x27;tuples removed&#x27;. If the table is simply vacuumed too rarely, set autovacuum_vacuum_scale_factor = 0.02 and autovacuum_vacuum_threshold = 1000 for it.</p>
+</article>
+<article class="finding critical">
+<h4><span class="pill critical">CRITICAL</span>1 bloated table</h4>
+<p>Worst is orders: 667.0 heap pages against 157.0 expected from average row width (76.4% above), about 4.0 MB reclaimable inside the table. This is an estimate: toast, wide nullable columns or a low fillfactor read higher than reality.</p>
+<div class="scroll"><table>
+<thead><tr>
+<th>table</th>
+<th class="num">size</th>
+<th class="num">reclaimable</th>
+<th class="num">rows (est.)</th>
+<th class="num">heap pages</th>
+<th class="num">expected pages</th>
+<th class="num">bloat %</th>
+</tr></thead><tbody>
+<tr>
+<td>orders</td>
+<td class="num">6.4 MB</td>
+<td class="num">4.0 MB</td>
+<td class="num">5,000</td>
+<td class="num">667</td>
+<td class="num">157</td>
+<td class="num">76.4</td>
+</tr>
+</tbody></table></div>
+<p class="rows-note">1 row(s) shown.</p>
+<p class="reco"><b>Recommendation:</b> VACUUM reuses this space for new rows; VACUUM FULL or pg_repack returns it to the filesystem (pg_repack does not take an exclusive lock). Re-check with pgstattuple before a maintenance window.</p>
+</article>
+<details><summary>Metrics</summary><dl class="metrics">
+<dt>tables_examined</dt><dd>1</dd>
+<dt>dead_tuple_tables</dt><dd>1</dd>
+<dt>bloated_tables</dt><dd>1</dd>
+<dt>max_bloat_pct</dt><dd>76.4</dd>
+<dt>max_dead_pct</dt><dd>60.0</dd>
+<dt>total_dead_rows</dt><dd>15,000</dd>
+<dt>reclaimable_bytes</dt><dd>4.0 MB</dd>
+</dl></details>
+</section>
+<section class="check" id="check-cache">
+<div class="check-head">
+<h2><span class="index">5.</span> Buffer cache &amp; connections</h2>
+<span class="pill ok">OK</span>
+</div>
+<p class="purpose">Cache hit ratio, temp-file spills and how close the instance is to max_connections.</p>
+<p class="muted">No findings (cache hit 99.5%).</p>
+<details><summary>Metrics</summary><dl class="metrics">
+<dt>cache_hit_pct</dt><dd>99.5</dd>
+<dt>block_accesses</dt><dd>235,891</dd>
+<dt>shared_buffers_bytes</dt><dd>128 MB</dd>
+<dt>database_bytes</dt><dd>14 MB</dd>
+<dt>temp_files</dt><dd>0</dd>
+<dt>temp_bytes</dt><dd>0 B</dd>
+<dt>deadlocks</dt><dd>0</dd>
+<dt>shared_buffers_pct_of_db</dt><dd>898.5</dd>
+<dt>cold_tables</dt><dd>0</dd>
+<dt>connection_pct</dt><dd>5.0</dd>
+<dt>sessions</dt><dd>10</dd>
+<dt>max_connections</dt><dd>100</dd>
+<dt>shared_buffers</dt><dd>16384</dd>
+<dt>effective_cache_size</dt><dd>524288</dd>
+<dt>work_mem</dt><dd>4096</dd>
+</dl></details>
+</section>
+<section class="check" id="check-seqscan">
+<div class="check-head">
+<h2><span class="index">6.</span> Sequential scan hotspots</h2>
+<span class="pill warning">WARNING</span>
+</div>
+<p class="purpose">Large tables where sequential scans dominate over index scans.</p>
+<article class="finding warning">
+<h4><span class="pill warning">WARNING</span>1 sequential-scan hotspot</h4>
+<p>1 table(s) are read mostly by full scan; 100,000 rows read that way in total. Worst is orders (85.7% of reads, 10,000 live rows, 6.4 MB).</p>
+<div class="scroll"><table>
+<thead><tr>
+<th>table</th>
+<th class="num">seq scans</th>
+<th class="num">index scans</th>
+<th class="num">seq %</th>
+<th class="num">live rows</th>
+<th class="num">rows/scan</th>
+<th class="num">size</th>
+</tr></thead><tbody>
+<tr>
+<td>orders</td>
+<td class="num">6</td>
+<td class="num">1</td>
+<td class="num">85.7</td>
+<td class="num">10,000</td>
+<td class="num">16,667</td>
+<td class="num">6.4 MB</td>
+</tr>
+</tbody></table></div>
+<p class="rows-note">1 row(s) shown.</p>
+<p class="reco"><b>Recommendation:</b> For each table decide which it is: a missing index for a selective predicate (add one and verify with EXPLAIN), or a genuinely bulk query where a seq scan is correct (leave it, but make sure it does not run on the primary in peak hours). A small &#x27;rows/scan&#x27; means many short scans: check for OR conditions or a cast that disables the index. A rows/scan close to the table size means the query reads everything: add a WHERE clause or an index-only path.</p>
+</article>
+<details><summary>Metrics</summary><dl class="metrics">
+<dt>tables</dt><dd>1</dd>
+<dt>flagged</dt><dd>1</dd>
+<dt>total_seq_rows_read</dt><dd>100,000</dd>
+</dl></details>
+</section>
+<footer>
+Generated by <a href="https://github.com/jjm14ggd-max/db-doctor">db-doctor</a> — read-only diagnostics. Bloat figures are estimates; verify before acting.
+</footer>
+</main>
+</body>
+</html>

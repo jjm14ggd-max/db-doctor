@@ -4,7 +4,7 @@
 
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![python](https://img.shields.io/badge/python-3.9%2B-blue)
-![tests](https://img.shields.io/badge/tests-141%20passing-brightgreen)
+![tests](https://img.shields.io/badge/tests-144%20collected-brightgreen)
 ![engines](https://img.shields.io/badge/PostgreSQL%2013%2B%20%7C%20MySQL%208.0-supported-blueviolet)
 ![dependencies](https://img.shields.io/badge/runtime%20dependencies-0-informational)
 
@@ -80,6 +80,9 @@ db-doctor --dsn "$DATABASE_URL" --checks locks,transactions --format markdown -o
 # a JSON report for CI (exit code 2 when a critical finding exists)
 db-doctor --dsn mysql://dba@10.0.0.12:3306/shop --format json -o report.json
 
+# one self-contained HTML file to attach to the postmortem or a ticket
+db-doctor --dsn "$DATABASE_URL" --format html -o incident.html
+
 # no database access at all: print the SQL bundle
 db-doctor --engine postgres --export-sql > diag.sql
 ```
@@ -143,6 +146,25 @@ Score 40/100 (F)  |  2 critical, 2 warning, 2 notice
 full Markdown report generated from a demo database — including a three-level
 lock chain — is in [docs/sample-report.md](docs/sample-report.md).)
 
+## Example reports
+
+The four files below are unedited output from a real server, not hand-written
+mock-ups. The database in each run is a deliberately sick demo schema: a
+three-level lock chain, a long query, an idle-in-transaction session, unused /
+duplicate / prefix-redundant indexes, a table with 75–80% dead space and a
+50 000-row table read only by full scans.
+
+| File | Server | Format | What it shows |
+| --- | --- | --- | --- |
+| [examples/sample-report-pg.md](examples/sample-report-pg.md) | PostgreSQL 16.2 | Markdown | The report pasted into an issue: two critical findings, a three-level lock chain `23 -> 26 -> 29`, 76.4% table bloat |
+| [examples/sample-report-mysql.html](examples/sample-report-mysql.html) | MySQL 8.0.43 | HTML | The same six checks on MySQL: `DATA_FREE` bloat at 80.7%, `COUNT_FETCH`-based unused indexes, a 6s lock wait, one recorded deadlock |
+| [examples/sample-report-pg.html](examples/sample-report-pg.html) | PostgreSQL 16.2 | HTML | The same PostgreSQL run as a single file for a postmortem doc |
+| [examples/sample-report-mysql.md](examples/sample-report-mysql.md) | MySQL 8.0.43 | Markdown | The same MySQL run as Markdown |
+
+The HTML files are one file each — inline CSS, no JavaScript, no external
+assets, dark-mode and print aware — so they open on an air-gapped laptop and
+survive being mailed around.
+
 ## Output formats
 
 | `--format` | Use it for | Notes |
@@ -150,8 +172,10 @@ lock chain — is in [docs/sample-report.md](docs/sample-report.md).)
 | `table` (default) | Reading in a terminal | Box-drawing tables, CJK-aware width, colour when stdout is a TTY |
 | `markdown` | GitHub issues, Slack, runbooks | Summary table + one section per check with recommendations |
 | `json` | CI, dashboards, jq | `{"score", "grade", "counts", "checks": [{...,"findings":[{...,"rows"}]}]}` |
+| `html` | Postmortem docs, tickets, mail | One self-contained page: inline CSS, no JavaScript, no external assets, dark-mode and print aware |
 
-`-o report.md` infers `markdown` from the extension; `.json` infers JSON.
+`-o report.md` infers `markdown` from the extension; `.json` and `.html` infer
+JSON and HTML the same way.
 
 ## SQL only: `--export-sql` / `--dry-run`
 
@@ -175,6 +199,32 @@ when you want to review the SQL before pointing the tool at production.
 * **Small.** `LIMIT` on every list, aggregates in the server, no `pg_stat_statements`.
 * **Discreet.** The password is redacted from every message, error and report.
 * A test asserts that no exported statement contains a write keyword.
+
+What that looks like on the wire — one connection, opened read-only, and every
+check reusing it:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant CLI as cli.py
+    participant DRV as drivers/<br/>psycopg · PyMySQL
+    participant DB as PostgreSQL / MySQL
+    participant CHK as checks/
+    participant REN as render/
+    CLI->>DRV: connect(dsn, statement_timeout)
+    DRV->>DB: SET default_transaction_read_only = on<br/>SET statement_timeout = 30s<br/>SET lock_timeout = 10s
+    Note over DRV,DB: every later statement inherits this session
+    loop each selected check
+        CHK->>DRV: execute(one SELECT)
+        DRV->>DB: query (capped at statement_timeout)
+        DB-->>CHK: rows on a stable column contract
+        CHK->>CHK: severity, metrics, recommendation
+    end
+    CHK-->>CLI: Report (score, grade, counts)
+    CLI->>REN: render_report(report, format)
+    REN-->>CLI: table | markdown | json | html
+    CLI-->>CLI: exit 0 / 1 / 2 from the worst finding
+```
 
 ## Exit codes
 
@@ -225,7 +275,7 @@ flowchart LR
     REG --> SQL["sql/postgres.py<br/>sql/mysql.py<br/>read-only SELECTs"]
     SQL --> DRV["drivers/<br/>psycopg · psycopg2<br/>PyMySQL · mysql-connector"]
     DRV --> DB[("Database")]
-    ENG --> REN["render/<br/>table · markdown · json"]
+    ENG --> REN["render/<br/>table · markdown · json · html"]
     SQL -. "--export-sql" .-> OUT["SQL bundle"]
 ```
 
@@ -241,7 +291,7 @@ db_doctor/
 │   ├── postgres.py     all PostgreSQL statements
 │   └── mysql.py        all MySQL statements
 ├── checks/             one module per check: queries + judgement
-└── render/             table, markdown, json
+└── render/             table, markdown, json, html
 ```
 
 Each check is a pair: SQL that returns a **stable row contract** (the same column
@@ -253,7 +303,7 @@ what runs, and why adding a check touches three files.
 
 ```
 $ python -m pytest -q
-120 passed, 21 skipped            # 119 unit tests + 1 integration test that needs no server
+123 passed, 21 skipped            # 122 unit tests + 1 integration test that needs no server
 
 $ DB_DOCTOR_TEST_DSN=postgresql://postgres@127.0.0.1:5432/postgres \
   python -m pytest tests/integration/test_postgres.py -m integration -v
@@ -264,7 +314,7 @@ $ DB_DOCTOR_TEST_DSN_MYSQL=mysql://root@127.0.0.1:3306/db_doctor_it_my \
 10 passed                         # against a real MySQL 8.0.43
 
 $ python -m pytest --collect-only
-141 tests collected               # 119 unit + 12 PostgreSQL + 10 MySQL
+144 tests collected               # 122 unit + 12 PostgreSQL + 10 MySQL
 ```
 
 The integration suites build a schema with real problems — a 20 000 row table
@@ -373,7 +423,8 @@ db-doctor --engine postgres --export-sql > diag.sql   # DB 연결 없이 진단 
 `--export-sql`은 실제 실행되는 SQL을 임계값까지 반영해 그대로 출력하므로,
 운영 서버에 도구를 설치할 수 없을 때 붙여넣어 쓰거나 먼저 검토할 수 있습니다.
 
-**출력**: 터미널 표(기본), Markdown(장애 채널·이슈), JSON(CI).
+**출력**: 터미널 표(기본), Markdown(장애 채널·이슈), JSON(CI), HTML(포스트모템 문서·티켓 첨부용 단일 파일).
+`examples/`에 PostgreSQL 16.2·MySQL 8.0.43 실서버에서 그대로 출력한 샘플 리포트 4개가 있습니다.
 **종료 코드**: 0 정상 / 1 경고 / 2 치명적 / 4 설정 오류 / 5 연결 실패 / 6 조회 실패 — CI 게이트로 쓰기 좋습니다.
 
 **검증**: 단위 테스트 119개, 실제 PostgreSQL 16.2 인티그레이션 테스트 12개, MySQL 8.0.43 인티그레이션 테스트 10개가 통과합니다.

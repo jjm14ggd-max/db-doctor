@@ -32,6 +32,16 @@ run exposed. No PostgreSQL behaviour changed.
 
 ### Added
 
+- `--format html`: a single self-contained page (inline CSS, no JavaScript, no
+  external assets, dark-mode and print aware) for postmortem docs, tickets and
+  mail. `-o report.html` picks it up from the extension, like `.md` and `.json`.
+- `examples/sample-report-pg.md`, `examples/sample-report-pg.html`,
+  `examples/sample-report-mysql.md` and `examples/sample-report-mysql.html`:
+  unedited output of the six checks run against a real PostgreSQL 16.2 and a
+  real MySQL 8.0.43, so the report format can be read before installing
+  anything.
+- `tests/test_render.py`: three tests for the HTML renderer (structure,
+  escaping of page content, numeric column alignment).
 - `tests/integration/test_mysql.py`: 10 integration tests against a real MySQL
   8.0.43 (three-level lock chain, idle transaction, long query, deadlock, unused/
   duplicate/prefix index, `DATA_FREE` bloat, full-scan hotspot, execution of all
