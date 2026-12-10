@@ -4,6 +4,39 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] — 2026-12-11
+
+Verified the MySQL path against a real MySQL 8.0.43 server and fixed what the
+run exposed. No PostgreSQL behaviour changed.
+
+### Fixed
+
+- `cache`: `Innodb_deadlocks` is not a status variable on MySQL 8.0.43, so the
+  deadlock metric was silently always 0. The check falls back to the error-1213
+  counter in `performance_schema.events_errors_summary_global_by_error`.
+- `indexes`: the unused-index query counted `COUNT_STAR`, which includes write
+  I/O; it now counts `COUNT_FETCH` (reads only) and reports the counter window
+  (`Uptime`) as `stats_age_seconds`. MySQL reports now show the index columns
+  instead of a size and definition that MySQL does not expose.
+- `transactions`: the MySQL query started from `information_schema.INNODB_TRX`,
+  so long-running `SELECT`s (report queries, dumps, `SELECT SLEEP()`) never
+  appeared. It now starts from `PROCESSLIST` and left-joins `INNODB_TRX`, while
+  still reporting idle-in-transaction sessions.
+- `seqscan`: MySQL reports `full_scans_est` (full-scan row reads ÷ table rows)
+  instead of an `avg_rows_per_scan` that was hard-coded to 1.
+- `locks`: the MySQL query now returns `blocker_xact_seconds` from `INNODB_TRX`,
+  so the report no longer says "transaction open 0s".
+- Recommendations are engine-aware: MySQL reports no longer suggest
+  `DROP INDEX CONCURRENTLY`, `pg_stat_user_indexes`, `EXPLAIN (ANALYZE, BUFFERS)`,
+  `VACUUM` or `idle_in_transaction_session_timeout`.
+
+### Added
+
+- `tests/integration/test_mysql.py`: 10 integration tests against a real MySQL
+  8.0.43 (three-level lock chain, idle transaction, long query, deadlock, unused/
+  duplicate/prefix index, `DATA_FREE` bloat, full-scan hotspot, execution of all
+  10 exported statements, CLI markdown/JSON).
+
 ## [0.1.0] — 2026-12-11
 
 First public release.
@@ -22,5 +55,6 @@ First public release.
   password redaction in every message and report.
 - Exit codes suitable for CI gating (0 clean, 1 warning, 2 critical, 4–6 errors).
 - Per-rule thresholds on the command line (`--lock-wait-threshold`, …).
-- 119 unit tests and 12 integration tests, including execution of every
-  exported statement against a live PostgreSQL 16.2.
+- 119 unit tests, 12 PostgreSQL integration tests and 10 MySQL integration
+  tests, including execution of every exported statement against live
+  PostgreSQL 16.2 and MySQL 8.0.43 servers.

@@ -76,9 +76,9 @@ class TransactionsCheck(Check):
                     f"Oldest is pid {integer(oldest, 'pid')} "
                     f"({text(oldest, 'user') or 'unknown user'} / {text(oldest, 'app') or 'no app name'}), "
                     f"open for {fmt_duration(age)}. "
-                    + self._detail(issue)
+                    + self._detail(issue, ctx.engine)
                 ),
-                recommendation=self._recommendation(issue),
+                recommendation=self._recommendation(issue, ctx.engine),
                 columns=COLUMNS,
                 rows=items[: max(1, ctx.thresholds.top_n)],
             )
@@ -107,8 +107,13 @@ class TransactionsCheck(Check):
         return SEVERITY_CRITICAL if longest >= 3600 else SEVERITY_WARNING
 
     @staticmethod
-    def _detail(issue: str) -> str:
+    def _detail(issue: str, engine: str = "postgres") -> str:
         if issue == "idle in transaction":
+            if engine == "mysql":
+                return ("An idle transaction keeps its row locks and undo alive: purge cannot "
+                        "catch up, other sessions wait on its locks and every DML keeps its old "
+                        "row versions. PostgreSQL calls this 'idle in transaction'; MySQL has "
+                        "no separate state, so an idle InnoDB transaction is only visible here.")
             return ("An idle transaction keeps its snapshot and row versions alive: "
                     "VACUUM cannot clean up and every other session pays for it.")
         if issue == "long running query":
@@ -118,14 +123,27 @@ class TransactionsCheck(Check):
                 "block DDL.")
 
     @staticmethod
-    def _recommendation(issue: str) -> str:
+    def _recommendation(issue: str, engine: str = "postgres") -> str:
         if issue == "idle in transaction":
+            if engine == "mysql":
+                return (
+                    "Find the code path that opens a transaction and then waits (user input, "
+                    "HTTP call, sleep). Commit or roll back before the wait, turn autocommit back "
+                    "on for the connection, and cap the damage with wait_timeout / "
+                    "interactive_timeout (MySQL has no idle_in_transaction_session_timeout)."
+                )
             return (
                 "Find the code path that opens a transaction and then waits (user input, "
                 "HTTP call, sleep). Commit or roll back before the wait, and set "
                 "idle_in_transaction_session_timeout as a safety net."
             )
         if issue == "long running query":
+            if engine == "mysql":
+                return (
+                    "Check the plan (EXPLAIN / EXPLAIN ANALYZE), then look for a missing index, "
+                    "a bad row estimate (ANALYZE TABLE) or a batch job that should run in chunks. "
+                    "max_execution_time caps SELECTs; innodb_lock_wait_timeout caps lock waits."
+                )
             return (
                 "Check the plan (EXPLAIN (ANALYZE, BUFFERS)), then look for a missing index, "
                 "a bad row estimate or a batch job that should run in chunks. Consider "

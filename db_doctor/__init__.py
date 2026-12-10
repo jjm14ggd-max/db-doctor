@@ -15,5 +15,5 @@ The collected SQL can also be printed without a database connection, which
 makes it usable as a paste-ready diagnostic pack in an incident channel.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 __all__ = ["__version__"]

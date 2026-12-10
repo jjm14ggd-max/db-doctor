@@ -21,6 +21,9 @@ SELECT
     COALESCE(bpt.PROCESSLIST_STATE, '')                     AS blocker_state,
     COALESCE(bpt.PROCESSLIST_INFO, '')                      AS blocker_query,
     COALESCE(bpt.PROCESSLIST_TIME, 0)                       AS blocker_seconds,
+    -- How long the blocker's own transaction has been open: the number that says
+    -- whether it is a normal short write or the thing that must be ended.
+    COALESCE(TIMESTAMPDIFF(SECOND, bt.trx_started, NOW()), 0) AS blocker_xact_seconds,
     dl.LOCK_TYPE                                            AS lock_type,
     dl.LOCK_MODE                                            AS lock_mode,
     CONCAT(COALESCE(dl.OBJECT_SCHEMA, ''), '.', COALESCE(dl.OBJECT_NAME, '')) AS relation
@@ -31,6 +34,8 @@ LEFT JOIN performance_schema.threads AS pt
   ON pt.THREAD_ID = w.REQUESTING_THREAD_ID
 LEFT JOIN performance_schema.threads AS bpt
   ON bpt.THREAD_ID = w.BLOCKING_THREAD_ID
+LEFT JOIN information_schema.INNODB_TRX AS bt
+  ON bt.trx_mysql_thread_id = bpt.PROCESSLIST_ID
 ORDER BY wait_seconds DESC
 LIMIT %(top_n)s
 """
@@ -38,6 +43,10 @@ LIMIT %(top_n)s
 # --------------------------------------------------------------------- transactions
 TRANSACTIONS = """
 -- Open InnoDB transactions and long-running statements.
+-- PROCESSLIST is the driving table: a long SELECT (report, mysqldump, SELECT SLEEP)
+-- has no INNODB_TRX row, so starting from INNODB_TRX loses the most common runaway
+-- statement. Idle-in-transaction sessions appear as COMMAND='Sleep' with a live
+-- INNODB_TRX row, which is why Sleep is not filtered out here.
 SELECT
     p.ID                                                    AS pid,
     p.USER                                                  AS `user`,
@@ -46,35 +55,51 @@ SELECT
     COALESCE(p.DB, '')                                      AS `database`,
     COALESCE(p.STATE, '')                                   AS state,
     ''                                                      AS wait,
-    TIMESTAMPDIFF(SECOND, t.trx_started, NOW())             AS xact_seconds,
+    COALESCE(TIMESTAMPDIFF(SECOND, t.trx_started, NOW()), 0) AS xact_seconds,
     COALESCE(p.TIME, 0)                                     AS state_seconds,
     COALESCE(p.TIME, 0)                                     AS query_seconds,
     LEFT(COALESCE(p.INFO, ''), 240)                         AS query,
-    t.trx_rows_locked,
-    t.trx_rows_modified,
+    COALESCE(t.trx_rows_locked, 0)                          AS trx_rows_locked,
+    COALESCE(t.trx_rows_modified, 0)                        AS trx_rows_modified,
     CASE
+        WHEN t.trx_id IS NULL THEN 'long running query'
         WHEN COALESCE(p.INFO, '') = '' THEN 'idle in transaction'
         WHEN COALESCE(p.TIME, 0) > %(long_query_seconds)s THEN 'long running query'
         ELSE 'open transaction'
     END                                                     AS issue
-FROM information_schema.INNODB_TRX AS t
-JOIN information_schema.PROCESSLIST AS p
-  ON p.ID = t.trx_mysql_thread_id
-WHERE TIMESTAMPDIFF(SECOND, t.trx_started, NOW()) > %(long_xact_seconds)s
-   OR (COALESCE(p.INFO, '') = '' AND COALESCE(p.TIME, 0) > %(idle_in_xact_seconds)s)
-   OR (COALESCE(p.INFO, '') <> '' AND COALESCE(p.TIME, 0) > %(long_query_seconds)s)
-ORDER BY xact_seconds DESC
+FROM information_schema.PROCESSLIST AS p
+LEFT JOIN information_schema.INNODB_TRX AS t
+  ON t.trx_mysql_thread_id = p.ID
+WHERE p.COMMAND <> 'Daemon'
+  AND (
+        (t.trx_id IS NOT NULL
+         AND (TIMESTAMPDIFF(SECOND, t.trx_started, NOW()) > %(long_xact_seconds)s
+              OR (COALESCE(p.INFO, '') = '' AND COALESCE(p.TIME, 0) > %(idle_in_xact_seconds)s)
+              OR (COALESCE(p.INFO, '') <> '' AND COALESCE(p.TIME, 0) > %(long_query_seconds)s)))
+     OR (t.trx_id IS NULL
+         AND COALESCE(p.INFO, '') <> ''
+         AND COALESCE(p.TIME, 0) > %(long_query_seconds)s)
+  )
+ORDER BY GREATEST(COALESCE(TIMESTAMPDIFF(SECOND, t.trx_started, NOW()), 0),
+                  COALESCE(p.TIME, 0)) DESC
 LIMIT %(top_n)s
 """
 
 # -------------------------------------------------------------------------- indexes
 INDEXES_UNUSED = """
 -- Secondary indexes that have never served a read since the instance started.
+-- COUNT_FETCH counts index reads only; COUNT_STAR would also count writes, so a
+-- write-only index (or the primary key of a table being updated) looks "used".
 SELECT
     ius.OBJECT_SCHEMA                                       AS schema_name,
     ius.OBJECT_NAME                                         AS table_name,
     ius.INDEX_NAME                                          AS index_name,
-    ius.COUNT_STAR                                          AS index_scans,
+    ius.COUNT_FETCH                                         AS index_scans,
+    (
+        SELECT CAST(VARIABLE_VALUE AS UNSIGNED)
+        FROM performance_schema.global_status
+        WHERE VARIABLE_NAME = 'Uptime'
+    )                                                       AS stats_age_seconds,
     (
         SELECT GROUP_CONCAT(s.COLUMN_NAME ORDER BY s.SEQ_IN_INDEX SEPARATOR ', ')
         FROM information_schema.STATISTICS AS s
@@ -93,7 +118,7 @@ SELECT
 FROM performance_schema.table_io_waits_summary_by_index_usage AS ius
 WHERE ius.INDEX_NAME IS NOT NULL
   AND ius.INDEX_NAME <> 'PRIMARY'
-  AND ius.COUNT_STAR = 0
+  AND ius.COUNT_FETCH = 0
   AND ius.OBJECT_SCHEMA NOT IN ('mysql', 'performance_schema', 'sys', 'information_schema')
   -- never report an index that backs a foreign key: InnoDB needs it
   AND NOT EXISTS (
@@ -217,9 +242,21 @@ WHERE VARIABLE_NAME IN (
     'Created_tmp_disk_tables', 'Created_tmp_tables',
     'Threads_connected', 'Threads_running',
     'Table_open_cache_hits', 'Table_open_cache_misses',
-    'Innodb_deadlocks', 'Uptime'
+    'Uptime'
 )
-ORDER BY VARIABLE_NAME
+UNION ALL
+-- Deadlock counter. Innodb_deadlocks is not present in every 8.0 release
+-- (absent in 8.0.43), so fall back to the error-1213 counter in
+-- performance_schema, which is recorded whether or not the status variable exists.
+SELECT
+    'Innodb_deadlocks'                                      AS name,
+    CAST(COALESCE(
+        (SELECT VARIABLE_VALUE FROM performance_schema.global_status
+          WHERE VARIABLE_NAME = 'Innodb_deadlocks'),
+        (SELECT SUM(SUM_ERROR_RAISED)
+           FROM performance_schema.events_errors_summary_global_by_error
+          WHERE ERROR_NUMBER = 1213),
+        0) AS CHAR)                                         AS value
 """
 
 CACHE_VARIABLES = """
@@ -273,7 +310,9 @@ SELECT
     COALESCE(i.index_reads, 0)                              AS idx_scan,
     COALESCE(t.TABLE_ROWS, 0)                               AS live_rows,
     ROUND(100.0 * s.scan_reads / NULLIF(s.scan_reads + COALESCE(i.index_reads, 0), 0), 1) AS seq_scan_pct,
-    CASE WHEN s.scan_reads > 0 THEN ROUND(s.scan_reads / s.scan_reads) END AS avg_rows_per_scan,
+    -- MySQL exposes row read operations, not scan executions, so this is an
+    -- estimate of how many times the whole table was read, not rows per scan.
+    ROUND(1.0 * s.scan_reads / NULLIF(t.TABLE_ROWS, 0), 1)  AS full_scans_est,
     COALESCE(t.DATA_LENGTH + t.INDEX_LENGTH, 0)             AS total_bytes
 FROM scan AS s
 LEFT JOIN idx AS i

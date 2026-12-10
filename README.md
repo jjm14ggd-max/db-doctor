@@ -4,7 +4,7 @@
 
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![python](https://img.shields.io/badge/python-3.9%2B-blue)
-![tests](https://img.shields.io/badge/tests-131%20passing-brightgreen)
+![tests](https://img.shields.io/badge/tests-141%20passing-brightgreen)
 ![engines](https://img.shields.io/badge/PostgreSQL%2013%2B%20%7C%20MySQL%208.0-supported-blueviolet)
 ![dependencies](https://img.shields.io/badge/runtime%20dependencies-0-informational)
 
@@ -46,7 +46,7 @@ $ db-doctor --dsn postgresql://dba@db.internal:5432/orders
 | `seqscan` | Large tables read mostly by sequential scans. | Either a missing index or a query that reads the whole table — both worth knowing. |
 
 Supported versions: **PostgreSQL 13+** (verified on 16.2), **MySQL 8.0+**
-(`performance_schema.data_lock_waits` is required).
+(`performance_schema.data_lock_waits` is required; verified on 8.0.43).
 
 Each check's SQL, severity rule and remediation advice is documented in
 [docs/checks.md](docs/checks.md).
@@ -99,7 +99,7 @@ needs `CONNECT` plus read access to catalogs and statistics views.
 ## Sample output
 
 ```
-db-doctor 0.1.0  PostgreSQL 16.2  10.0.4.21:5432/orders  (as dba)
+db-doctor 0.1.1  PostgreSQL 16.2  10.0.4.21:5432/orders  (as dba)
 2026-12-11 01:36:30 +09:00  |  6 checks in 0.4s  |  read-only session  |  exit 2
 Score 40/100 (F)  |  2 critical, 2 warning, 2 notice
 --------------------------------------------------------------------------------
@@ -253,27 +253,64 @@ what runs, and why adding a check touches three files.
 
 ```
 $ python -m pytest -q
-120 passed, 11 skipped            # 119 unit tests + 1 integration test that needs no server
+120 passed, 21 skipped            # 119 unit tests + 1 integration test that needs no server
 
 $ DB_DOCTOR_TEST_DSN=postgresql://postgres@127.0.0.1:5432/postgres \
-  python -m pytest tests/integration -m integration -v
+  python -m pytest tests/integration/test_postgres.py -m integration -v
 12 passed                         # against a real PostgreSQL 16.2
 
+$ DB_DOCTOR_TEST_DSN_MYSQL=mysql://root@127.0.0.1:3306/db_doctor_it_my \
+  python -m pytest tests/integration/test_mysql.py -m integration -v
+10 passed                         # against a real MySQL 8.0.43
+
 $ python -m pytest --collect-only
-131 tests collected               # 119 unit + 12 integration
+141 tests collected               # 119 unit + 12 PostgreSQL + 10 MySQL
 ```
 
-The integration suite builds a schema with real problems — a 20 000 row table
+The integration suites build a schema with real problems — a 20 000 row table
 with dead tuples, a holder transaction that stops `VACUUM`, a three-level lock
-chain, 50 000 rows behind full scans — and asserts the tool finds each one. It
-also executes **every exported statement** on the live server, so the SQL in the
-bundle is verified, not just printed.
+chain, 50 000 rows behind full scans, a bloated table, an unused/duplicate/
+prefix-redundant index — and assert the tool finds each one. Both suites also
+execute **every exported statement** on the live server, so the SQL in the bundle
+is verified, not just printed.
 
 ```bash
 docker run --rm -d --name dbtest -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16
 DB_DOCTOR_TEST_DSN=postgresql://postgres:postgres@127.0.0.1:5432/postgres \
-  python -m pytest tests/integration -m integration -v
+  python -m pytest tests/integration/test_postgres.py -m integration -v
+
+docker run --rm -d --name dbtest-my -p 3306:3306 -e MYSQL_ROOT_PASSWORD=root mysql:8.0
+mysql -h127.0.0.1 -uroot -proot -e 'CREATE DATABASE db_doctor_it_my'
+DB_DOCTOR_TEST_DSN_MYSQL=mysql://root:root@127.0.0.1:3306/db_doctor_it_my \
+  python -m pytest tests/integration/test_mysql.py -m integration -v
 ```
+
+### What the MySQL 8.0.43 run changed
+
+The MySQL path was written from the 8.0 catalog documentation and then executed
+against a real 8.0.43 server. Four things behaved differently from the docs and
+are now handled in code:
+
+- `Innodb_deadlocks` is **not a status variable on 8.0.43**. The cache check now
+  falls back to `performance_schema.events_errors_summary_global_by_error`
+  (error 1213), which records the same deadlocks.
+- The unused-index check counted `COUNT_STAR`, which also counts write I/O: the
+  primary key of a table that only receives `UPDATE`s looked "used". It now
+  counts `COUNT_FETCH` (reads only).
+- The transaction check started from `information_schema.INNODB_TRX`, so a long
+  `SELECT` — a report query, a `mysqldump`, a `SELECT SLEEP()` — was invisible,
+  because a read-only statement never creates an InnoDB transaction. The query
+  now starts from `PROCESSLIST` and joins `INNODB_TRX`, and still reports
+  idle-in-transaction sessions (which show up as `COMMAND='Sleep'`).
+- MySQL exposes full-scan **row reads**, not scan executions, so "rows/scan"
+  cannot be computed. The report shows `full scans (est.)` instead of a
+  hard-coded 1.
+
+Recommendations are also engine-aware now: MySQL reports say
+`ALTER TABLE ... DROP INDEX` / `EXPLAIN` / `wait_timeout` instead of
+`DROP INDEX CONCURRENTLY` / `EXPLAIN (ANALYZE, BUFFERS)` /
+`idle_in_transaction_session_timeout`, and the lock check fills in the blocker's
+transaction age from `INNODB_TRX`.
 
 ## Design notes and limitations
 
@@ -285,9 +322,13 @@ DB_DOCTOR_TEST_DSN=postgresql://postgres:postgres@127.0.0.1:5432/postgres \
   vacuum/analyze pass reports, so the dead-tuple finding means "rows that a
   vacuum pass left behind or has just counted", not "rows deleted since".
 * **MySQL counts differently.** `performance_schema` counts full-scan *row
-  reads* (PostgreSQL counts scan executions) and `DATA_FREE` is space InnoDB
-  will reuse, not actual fragmentation. The messages state the difference instead
-  of pretending the numbers are comparable.
+  reads*, not scan executions, so the report shows `full scans (est.)` (row
+  reads divided by the table's row count) and `DATA_FREE` is space InnoDB will
+  reuse, not actual fragmentation. The messages state the difference instead of
+  pretending the numbers are comparable.
+* **MySQL's deadlock counter moved.** `Innodb_deadlocks` is not a status
+  variable on every 8.0 release (it is absent on 8.0.43); when it is missing the
+  value comes from the error-1213 counter in `performance_schema`.
 * **Unused indexes need time.** A 30-minute-old statistic says nothing. The
   finding includes how long the counters have been collecting.
 * **No writes, ever.** There is no `--fix`. Recommendations are text; the DBA

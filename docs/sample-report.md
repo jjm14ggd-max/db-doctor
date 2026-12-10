@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Tool | db-doctor 0.1.0 |
+| Tool | db-doctor 0.1.1 |
 | Engine | PostgreSQL 16.2 |
 | Target | 127.0.0.1:55432/postgres |
 | Session user | postgres |

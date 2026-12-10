@@ -52,6 +52,31 @@ PREFIX_COLUMNS = (
 
 WASTED_WARNING_BYTES = 1024 ** 3  # 1 GiB of unused indexes is worth a warning
 
+# MySQL has no per-index size or DDL definition in the catalogs, but it does
+# expose the index columns, which is what a DBA needs to judge the index.
+MYSQL_UNUSED_COLUMNS = (
+    ("table_name", "table"),
+    ("index_name", "index"),
+    ("columns", "columns"),
+    ("index_scans", "reads"),
+)
+
+MYSQL_DUPLICATE_COLUMNS = (
+    ("table_name", "table"),
+    ("index_name", "index"),
+    ("duplicate_of", "duplicates"),
+    ("columns", "columns"),
+)
+
+MYSQL_PREFIX_COLUMNS = (
+    ("table_name", "table"),
+    ("index_name", "redundant index"),
+    ("superset_index", "covered by"),
+    ("prefix_columns", "cols"),
+    ("superset_columns", "covered cols"),
+    ("columns", "columns"),
+)
+
 
 class IndexesCheck(Check):
     key = "indexes"
@@ -106,6 +131,16 @@ class IndexesCheck(Check):
             wasted = 0
             for row in duplicates:
                 wasted += integer(row, "duplicate_bytes") or integer(row, "index_bytes")
+            if ctx.engine == "postgres":
+                duplicate_fix = ("Keep the one that backs a constraint or has the better name, "
+                                 "then DROP INDEX CONCURRENTLY the other. Verify first with "
+                                 "pg_stat_user_indexes.idx_scan.")
+            else:
+                duplicate_fix = ("Keep the one that backs a constraint or has the better name, "
+                                 "then ALTER TABLE ... DROP INDEX the other (INDEX online DDL "
+                                 "does not block writes on 8.0). Verify first with "
+                                 "performance_schema.table_io_waits_summary_by_index_usage, "
+                                 "dropping one index at a time.")
             findings.append(Finding(
                 severity=SEVERITY_WARNING,
                 title=plural(len(duplicates), "duplicate index pair"),
@@ -113,10 +148,8 @@ class IndexesCheck(Check):
                          "Every write pays for both, and only one can ever be chosen by the "
                          "planner."
                          + (f" Roughly {fmt_bytes(wasted)} of write amplification." if wasted else "")),
-                recommendation=("Keep the one that backs a constraint or has the better name, "
-                                "then DROP INDEX CONCURRENTLY the other. Verify first with "
-                                "pg_stat_user_indexes.idx_scan."),
-                columns=DUPLICATE_COLUMNS,
+                recommendation=duplicate_fix,
+                columns=MYSQL_DUPLICATE_COLUMNS if ctx.engine == "mysql" else DUPLICATE_COLUMNS,
                 rows=duplicates[: max(1, ctx.thresholds.top_n)],
             ))
         metrics["duplicate_count"] = len(duplicates)
@@ -145,10 +178,14 @@ class IndexesCheck(Check):
                 severity=severity,
                 title=plural(len(unused), "unused index", "unused indexes"),
                 message=message,
-                recommendation=("Confirm the index does not serve a rare but critical query "
-                                "(month-end report, admin screen), then DROP INDEX CONCURRENTLY. "
-                                "Re-check after one full business cycle."),
-                columns=UNUSED_COLUMNS,
+                recommendation=(
+                    "Confirm the index does not serve a rare but critical query "
+                    "(month-end report, admin screen), then "
+                    + ("DROP INDEX CONCURRENTLY" if ctx.engine == "postgres"
+                       else "ALTER TABLE ... DROP INDEX (or make it INVISIBLE first)")
+                    + ". Re-check after one full business cycle."
+                ),
+                columns=MYSQL_UNUSED_COLUMNS if ctx.engine == "mysql" else UNUSED_COLUMNS,
                 rows=unused[: max(1, ctx.thresholds.top_n)],
             ))
         metrics["unused_count"] = len(unused)
@@ -163,7 +200,7 @@ class IndexesCheck(Check):
                          "on the same table, so the longer index already answers their lookups."),
                 recommendation=("Drop the shorter index unless it is kept deliberately for a "
                                 "smaller index footprint or a hot index-only scan."),
-                columns=PREFIX_COLUMNS,
+                columns=MYSQL_PREFIX_COLUMNS if ctx.engine == "mysql" else PREFIX_COLUMNS,
                 rows=prefix[: max(1, ctx.thresholds.top_n)],
             ))
         metrics["prefix_count"] = len(prefix)

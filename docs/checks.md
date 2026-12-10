@@ -47,6 +47,15 @@ Three issues are distinguished:
 **Severity:** warning at the threshold; critical at 5× for queries and at one
 hour for idle/open transactions.
 
+**MySQL note.** MySQL has no `idle in transaction` state: an InnoDB transaction
+with no statement running is just `COMMAND='Sleep'`. The MySQL query therefore
+starts from `information_schema.PROCESSLIST` and left-joins `INNODB_TRX`, so it
+sees both long statements that hold no InnoDB transaction (a report `SELECT`, a
+`mysqldump`, `SELECT SLEEP()`) and lock-holding sessions that are idle. The
+safety net is `wait_timeout` / `interactive_timeout`; there is no
+`idle_in_transaction_session_timeout`, and `max_execution_time` only caps
+`SELECT`s.
+
 **Recommendation:** find the code path and fix the transaction scope. Add
 `idle_in_transaction_session_timeout` to the application role as a safety net
 once the code is fixed — not before, or you will kill sessions that were merely
@@ -56,10 +65,13 @@ slow.
 
 Four independent findings:
 
-**Unused** (`idx_scan = 0` / `COUNT_STAR = 0`). Excludes primary keys, unique
-indexes, indexes backing a constraint, extension-owned indexes and (on MySQL)
-indexes whose first column backs a foreign key. The message reports how long the
-counters have been collecting, because a fresh instance has no history.
+**Unused** (`idx_scan = 0` on PostgreSQL, `COUNT_FETCH = 0` on MySQL). Excludes
+primary keys, unique indexes, indexes backing a constraint, extension-owned
+indexes and (on MySQL) indexes whose first column backs a foreign key. The
+message reports how long the counters have been collecting, because a fresh
+instance has no history. On MySQL `COUNT_STAR` is the wrong counter — it counts
+write I/O as well, so a write-only index (or the primary key of a table that is
+only `UPDATE`d) looks "used"; `COUNT_FETCH` counts reads only.
 
 **Duplicate.** Two indexes on the same table with the same columns, operator
 classes, sort options and predicate (PostgreSQL), or the same column list
@@ -124,6 +136,11 @@ the instance is to `max_connections`. Shared buffers are compared with the
 database size so the ratio has context: 99.9% on a 200 GB database with 128 MB of
 buffers is still a problem.
 
+On MySQL the deadlock count comes from the `Innodb_deadlocks` status variable
+when the server has it, and otherwise from the error-1213 counter in
+`performance_schema.events_errors_summary_global_by_error` — `Innodb_deadlocks`
+is absent on MySQL 8.0.43 even though the 8.0 manual lists it.
+
 **Severity:** hit ratio below `--cache-hit-threshold` (99%) → warning, below
 90% → critical. Connections at 80% of `max_connections` → warning, at 95% →
 critical. More than 1 GiB of temp files → notice.
@@ -146,6 +163,11 @@ reads — and the message says so.
 each scan reads everything (a missing `WHERE`, a report query, a bad plan);
 **a small value** means many short scans (often an `OR`, a type mismatch or a
 function wrapping the indexed column, which disables the index).
+
+MySQL does not publish scan executions, only row reads, so `rows/scan` cannot be
+computed there. The MySQL report shows **`full scans (est.)`** = full-scan row
+reads ÷ table row count instead: 4.0 means the table was read end to end about
+four times since the instance started.
 
 **Severity:** warning; critical when the flagged tables have read 10⁹ rows in
 total or a single table has read 5 × 10⁸.
