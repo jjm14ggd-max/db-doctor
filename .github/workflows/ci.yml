@@ -1,0 +1,68 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.11", "3.12"]
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install ".[postgres,dev]"
+
+      - name: Unit tests
+        run: python -m pytest -q
+
+      - name: Integration tests (PostgreSQL 16)
+        env:
+          DB_DOCTOR_TEST_DSN: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+        run: python -m pytest tests/integration -m integration -v
+
+      - name: Exported SQL must not contain writes
+        run: |
+          db-doctor --export-sql --engine postgres > diag-postgres.sql
+          db-doctor --export-sql --engine mysql > diag-mysql.sql
+          ! grep -Eiq '^[[:space:]]*(insert|update|delete|drop|alter|create)[[:space:]]' \
+              diag-postgres.sql diag-mysql.sql
+
+      - name: Report against the service database
+        run: db-doctor --dsn "$DB_DOCTOR_TEST_DSN" --format markdown -o report.md || true
+        env:
+          DB_DOCTOR_TEST_DSN: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: db-doctor-report-${{ matrix.python-version }}
+          path: |
+            report.md
+            diag-postgres.sql
+            diag-mysql.sql
