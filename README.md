@@ -359,19 +359,18 @@ what runs, and why adding a check touches three files.
 ## Verification
 
 ```
-$ python -m pytest -q
-233 passed, 21 skipped            # unit tests: 122 CLI + 111 MCP/guard/masking
+$ python -m pytest $(ls tests/test_*.py)
+233 passed                        # unit: 122 CLI + 111 MCP/guard/masking
 
-$ DB_DOCTOR_TEST_DSN=postgresql://postgres@127.0.0.1:5432/postgres \
-  python -m pytest tests/integration -m integration -v
-33 passed                         # PostgreSQL 16.2: 12 CLI + 20 MCP stdio + 1 official-SDK interop
+$ DB_DOCTOR_TEST_DSN=postgresql://postgres@127.0.0.1:5432/postgres python -m pytest
+266 passed, 1 skipped             # + 33 integration on PostgreSQL 16.2 (MySQL module skipped without its DSN)
 
 $ DB_DOCTOR_TEST_DSN_MYSQL=mysql://root@127.0.0.1:3306/db_doctor_it_my \
   python -m pytest tests/integration/test_mysql.py -m integration -v
 10 passed                         # against a real MySQL 8.0.43
 
 $ python -m pytest --collect-only
-266 tests collected               # 233 unit + 33 integration (PostgreSQL); MySQL adds 10
+266 tests collected               # 233 unit + 33 integration; MySQL's 10 need a MySQL DSN
 ```
 
 The integration suites build a schema with real problems — a 20 000 row table

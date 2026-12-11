@@ -20,6 +20,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit, urlunsplit
 
 import pytest
 
@@ -321,23 +322,33 @@ def test_a_write_word_inside_a_literal_is_not_a_write(client: McpClient,
 
 
 def test_connection_string_password_is_never_echoed(dsn: str, sick_database: str) -> None:
-    secret = "sup3r-s3cret"
+    """Whatever the authentication outcome, the password must not reach the wire.
+
+    On a server that trusts local connections the call succeeds and the target is
+    redacted; on one that asks for a password the login fails, and the failure
+    message is redacted too. Both paths are asserted, so the test is meaningful in
+    a CI service container and on a developer's trust-auth cluster alike.
+    """
     if "://" not in dsn or "@" not in dsn:
         pytest.skip("DSN has no userinfo to add a password to")
-    scheme, rest = dsn.split("://", 1)
-    userinfo, hostpart = rest.split("@", 1)
-    user = userinfo.split(":")[0]
-    secret_dsn = f"{scheme}://{user}:{secret}@{hostpart}"
+    secret = "sup3r-s3cret-9f2a"
+    parts = urlsplit(dsn)
+    netloc = f"{parts.username}:{secret}@{parts.hostname}"
+    if parts.port:
+        netloc += f":{parts.port}"
+    secret_dsn = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
     client = McpClient(["--dsn", secret_dsn, "--log-level", "ERROR"])
     try:
         client.initialize()
         result = client.call_tool("diagnose_health", {"checks": ["locks"]})["result"]
-        assert result["isError"] is False
         blob = json.dumps(result, ensure_ascii=False)
         assert secret not in blob
-        assert "********" in blob
+        assert "********" in blob  # either the redacted target or the redacted error
         for line in client.raw_lines:
             assert secret not in line
+        if not result["isError"]:
+            assert result["structuredContent"]["target"].startswith("postgresql://")
+            assert "********" in result["structuredContent"]["target"]
     finally:
         client.close()
 
