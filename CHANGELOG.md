@@ -4,6 +4,76 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] — 2026-12-11
+
+`db-doctor` becomes callable by an AI agent without giving that agent the ability
+to write. The same checks, the same engine, a new read-only MCP surface.
+
+### Added
+
+- **`db-doctor-mcp`** — an MCP server over stdio (JSON-RPC 2.0, one object per
+  line, implemented in the package so the runtime dependency count stays at 0).
+  Speaks protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05`, and has
+  been driven by both a hand-written client and the official `mcp` Python SDK
+  (`tests/integration/test_mcp_sdk_interop.py`).
+- Four tools, all annotated `readOnlyHint: true`:
+  - `diagnose_health(dsn_or_profile, checks, top)` — the six checks, scored, as
+    Markdown and `structuredContent`, with the CLI's exit code.
+  - `explain_slow_query(sql, dsn_or_profile)` — `EXPLAIN (ANALYZE false, BUFFERS,
+    FORMAT JSON)` (MySQL: `EXPLAIN FORMAT=JSON`) with plan analysis: sequential
+    scans judged by the table's own statistics, unindexed filters, wide nested
+    loops, large sorts/hashes, and the indexes that already exist.
+  - `analyze_lock_tree(dsn_or_profile)` — blocking tree with root blocker,
+    root-first chains, relay sessions, wait times, lock mode/object, and
+    idle-in-transaction sessions; `actions` names the pid and the `cancel` /
+    `terminate` statement for a human.
+  - `generate_rca_draft(symptoms, incident_window, dsn_or_profile, service)` —
+    measured evidence (locks, transactions, cache, temp spills, deadlocks,
+    connections, wait events, checkpoints, seq-scan hotspots, optional
+    `pg_stat_statements`) plus ranked hypotheses with evidence for and against,
+    confirmation SQL, a mitigation checklist, rollback notes and an explicit
+    list of what the evidence cannot answer.
+- `db_doctor/guard.py` — SQL guardrails applied **before a connection is opened**:
+  one statement, `SELECT`/`WITH`/`VALUES`/`TABLE` only, no write/DDL/privilege or
+  transaction-control keyword, no `SELECT INTO`, no `FOR UPDATE`/`FOR SHARE`, no
+  side-effecting function (`pg_sleep*`, `pg_terminate_backend`, `nextval`,
+  `setval`, `lo_import`, `dblink`, `pg_read_file`, advisory locks, `set_config`),
+  20 000-character cap. Comments (nested too) and literals are parsed, not
+  pattern-matched, so a literal `'delete from orders'` is fine.
+- `db_doctor/pii.py` — masking of e-mails, Korean mobile numbers, resident
+  registration numbers, Luhn-checked card numbers and secret-named columns, plus
+  a 4 000-character cap per string.
+- `db_doctor/profiles.py` — `dsn_or_profile` resolution from a DSN, an
+  environment variable or `profiles.json` (mode 600, with a warning when it is
+  group/world readable). `--pin-target` refuses any target supplied by a tool
+  call, which closes the door a prompt injection would use.
+- `--list-tools`, `--list-rules` and `--print-config` on `db-doctor-mcp`;
+  `--statement-timeout` defaults to 15 s for agent calls.
+- `examples/mcp/` — unedited output from PostgreSQL 16.2: a health report, an
+  execution plan, a real three-level lock chain, an RCA draft for a made-up
+  incident, and the raw JSON-RPC frames of the session that produced them
+  (`examples/mcp/generate.py` regenerates all of it).
+- `docs/mcp.md` — tool reference, client setup, guardrail table, threat model,
+  protocol conformance and the limits.
+
+### Changed
+
+- The MCP server duplicates `fd 1` for protocol frames and points `fd 1` itself
+  at stderr, so a stray `print()` in library code becomes a log line instead of a
+  protocol error that disconnects the client.
+- `explain_slow_query` refuses a statement before dialling the database, so a
+  rejected statement cannot even cause a connection attempt.
+
+### Verification
+
+- 233 unit tests and 33 integration tests against PostgreSQL 16.2 (12 CLI +
+  20 MCP stdio + 1 official-SDK interop).
+- Lock chain, sequential scan, idle-in-transaction session, masked e-mail and a
+  DSN password are asserted end to end through the stdio transport.
+- MySQL: the MCP tools reuse the CLI's MySQL queries and add `EXPLAIN FORMAT=JSON`
+  parsing, but the MCP path has only been exercised against plan fixtures in this
+  release, not a live MySQL server.
+
 ## [0.1.1] — 2026-12-11
 
 Verified the MySQL path against a real MySQL 8.0.43 server and fixed what the

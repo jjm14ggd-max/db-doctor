@@ -13,7 +13,11 @@ anything:
 
 The collected SQL can also be printed without a database connection, which
 makes it usable as a paste-ready diagnostic pack in an incident channel.
+
+Version 0.2 adds ``db-doctor-mcp``: the same checks, exposed over the Model
+Context Protocol so an AI agent can run them, with SQL guardrails, masking and
+an RCA draft workflow. See ``db_doctor.mcp``.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 __all__ = ["__version__"]

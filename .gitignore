@@ -12,3 +12,4 @@ htmlcov/
 reports/
 .env
 .ruff_cache/
+mcp-session.jsonl

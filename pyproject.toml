@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "db-doctor"
-version = "0.1.1"
-description = "Read-only CLI that diagnoses PostgreSQL and MySQL: locks, long transactions, index hygiene, bloat, cache hit ratio and sequential-scan hotspots."
+version = "0.2.0"
+description = "Read-only diagnostics for PostgreSQL and MySQL (locks, long transactions, index hygiene, bloat, cache, seq scans) from the CLI or from an AI agent through an MCP server."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "minidata" }]
-keywords = ["database", "dba", "postgresql", "mysql", "diagnostics", "performance", "troubleshooting"]
+keywords = ["database", "dba", "postgresql", "mysql", "diagnostics", "performance", "troubleshooting", "mcp", "ai-agent", "rca"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -28,16 +28,19 @@ postgres = ["psycopg[binary]>=3.1"]
 postgres-legacy = ["psycopg2-binary>=2.9"]
 mysql = ["PyMySQL>=1.1"]
 dev = ["pytest>=7.4"]
+# Only the SDK interop test needs the official client; the server itself has no dependencies.
+sdk-test = ["mcp>=1.2"]
 
 [project.scripts]
 db-doctor = "db_doctor.cli:main"
+db-doctor-mcp = "db_doctor.mcp.server:main"
 
 [project.urls]
 Homepage = "https://github.com/jjm14ggd-max/db-doctor"
 Issues = "https://github.com/jjm14ggd-max/db-doctor/issues"
 
 [tool.setuptools]
-packages = ["db_doctor", "db_doctor.checks", "db_doctor.drivers", "db_doctor.render", "db_doctor.sql"]
+packages = ["db_doctor", "db_doctor.checks", "db_doctor.drivers", "db_doctor.mcp", "db_doctor.render", "db_doctor.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,31 @@
+[
+ {
+  "Plan": {
+   "Node Type": "Bitmap Heap Scan",
+   "Parallel Aware": false,
+   "Async Capable": false,
+   "Relation Name": "orders",
+   "Alias": "orders",
+   "Startup Cost": 5.32,
+   "Total Cost": 345.58,
+   "Plan Rows": 133,
+   "Plan Width": 253,
+   "Recheck Cond": "(customer_id = 42)",
+   "Filter": "(status = 'paid'::text)",
+   "Plans": [
+    {
+     "Node Type": "Bitmap Index Scan",
+     "Parent Relationship": "Outer",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Index Name": "idx_mcp_customer_dup",
+     "Startup Cost": 0.0,
+     "Total Cost": 5.28,
+     "Plan Rows": 133,
+     "Plan Width": 0,
+     "Index Cond": "(customer_id = 42)"
+    }
+   ]
+  }
+ }
+]

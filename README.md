@@ -1,12 +1,13 @@
 # db-doctor
 
-**A read-only health check for PostgreSQL and MySQL that a DBA can run during an incident.**
+**A read-only health check for PostgreSQL and MySQL that a DBA — or an AI agent — can run during an incident.**
 
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![python](https://img.shields.io/badge/python-3.9%2B-blue)
-![tests](https://img.shields.io/badge/tests-144%20collected-brightgreen)
+![tests](https://img.shields.io/badge/tests-266%20collected-brightgreen)
 ![engines](https://img.shields.io/badge/PostgreSQL%2013%2B%20%7C%20MySQL%208.0-supported-blueviolet)
 ![dependencies](https://img.shields.io/badge/runtime%20dependencies-0-informational)
+![mcp](https://img.shields.io/badge/MCP-stdio%20%C2%B7%204%20read--only%20tools-purple)
 
 [English](#db-doctor) · [한국어 요약](#한국어-요약)
 
@@ -20,6 +21,10 @@ It is deliberately boring technology: six checks, plain `SELECT` statements, a
 read-only session, a per-statement timeout, and zero required dependencies. The
 same SQL it runs can be printed without connecting to a database, so it doubles
 as a paste-ready diagnostic pack.
+
+The same checks are also exposed as an **MCP server** (`db-doctor-mcp`), so an
+agent can diagnose a database and draft an RCA without ever being handed the
+ability to write: see [AI agents: the MCP server](#ai-agents-the-mcp-server).
 
 ```
 $ db-doctor --dsn postgresql://dba@db.internal:5432/orders
@@ -188,6 +193,54 @@ baked into the `WHERE` clauses and a comment above each one. That is useful
 when you cannot install anything on the host, when a firewall blocks you, or
 when you want to review the SQL before pointing the tool at production.
 
+## AI agents: the MCP server
+
+`db-doctor-mcp` speaks the Model Context Protocol over stdio, so Claude Desktop,
+Claude Code, Cursor or any MCP client can call four read-only tools. It needs no
+MCP SDK at runtime — the transport is implemented in the package — and it keeps
+the CLI's engine, checks and scoring, so a report from a chat window and a report
+from a terminal cannot drift apart.
+
+```bash
+db-doctor-mcp --dsn postgresql://app@db.internal:5432/orders
+db-doctor-mcp --profiles ~/.config/db-doctor/profiles.json   # credentials out of client config
+db-doctor-mcp --dsn "$DSN" --pin-target                      # tool calls may not choose a target
+```
+
+```json
+{
+  "mcpServers": {
+    "db-doctor": {
+      "command": "db-doctor-mcp",
+      "args": ["--dsn", "postgresql://app@db.internal:5432/orders", "--statement-timeout", "15"]
+    }
+  }
+}
+```
+
+| Tool | What the agent gets | Writes? |
+| --- | --- | --- |
+| `diagnose_health` | The six checks, scored, as JSON + Markdown | never |
+| `explain_slow_query` | `EXPLAIN` (never `ANALYZE`) of one SELECT, diagnosis points, existing indexes | never |
+| `analyze_lock_tree` | Root blocker, full chains, wait times, idle-in-transaction sessions | never |
+| `generate_rca_draft` | Measured evidence + ranked hypotheses + confirmation SQL + mitigation checklist + gaps | never |
+
+The interesting part is the guardrail, not the tool list. SQL from the caller is
+validated **before a connection is opened**: one statement, `SELECT`/`WITH` only,
+no write or DDL keyword, no `SELECT INTO`, no `FOR UPDATE`, no `pg_sleep`,
+`pg_terminate_backend`, `nextval`, `lo_import`, `dblink`, `pg_read_file` or
+advisory locks. Literals are read as literals, so `WHERE note = 'delete from
+orders'` still works. The session is then opened read-only with
+`statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout`, so
+even a function the parser cannot see through fails at the server. Passwords,
+e-mails, phone numbers, resident numbers and secret-named columns are masked
+before a result leaves the process.
+
+Full reference, threat model and client setup: **[docs/mcp.md](docs/mcp.md)**.
+Real output from PostgreSQL 16.2: [examples/mcp/](examples/mcp/) — a three-level
+lock chain, a 20 000 row sequential scan, an RCA draft, and the raw JSON-RPC
+frames of a session.
+
 ## Safety model
 
 * **Read-only.** Every statement is a `SELECT`/`WITH`. The session runs with
@@ -291,7 +344,11 @@ db_doctor/
 │   ├── postgres.py     all PostgreSQL statements
 │   └── mysql.py        all MySQL statements
 ├── checks/             one module per check: queries + judgement
-└── render/             table, markdown, json, html
+├── render/             table, markdown, json, html
+├── guard.py            SQL guardrails for caller-supplied SQL (MCP)
+├── pii.py              masking of e-mails, phones, RRNs, cards, secret columns
+├── profiles.py         dsn_or_profile resolution
+└── mcp/                db-doctor-mcp: protocol, schemas, tools, plan, locks, rca
 ```
 
 Each check is a pair: SQL that returns a **stable row contract** (the same column
@@ -303,18 +360,18 @@ what runs, and why adding a check touches three files.
 
 ```
 $ python -m pytest -q
-123 passed, 21 skipped            # 122 unit tests + 1 integration test that needs no server
+233 passed, 21 skipped            # unit tests: 122 CLI + 111 MCP/guard/masking
 
 $ DB_DOCTOR_TEST_DSN=postgresql://postgres@127.0.0.1:5432/postgres \
-  python -m pytest tests/integration/test_postgres.py -m integration -v
-12 passed                         # against a real PostgreSQL 16.2
+  python -m pytest tests/integration -m integration -v
+33 passed                         # PostgreSQL 16.2: 12 CLI + 20 MCP stdio + 1 official-SDK interop
 
 $ DB_DOCTOR_TEST_DSN_MYSQL=mysql://root@127.0.0.1:3306/db_doctor_it_my \
   python -m pytest tests/integration/test_mysql.py -m integration -v
 10 passed                         # against a real MySQL 8.0.43
 
 $ python -m pytest --collect-only
-144 tests collected               # 122 unit + 12 PostgreSQL + 10 MySQL
+266 tests collected               # 233 unit + 33 integration (PostgreSQL); MySQL adds 10
 ```
 
 The integration suites build a schema with real problems — a 20 000 row table
@@ -323,6 +380,17 @@ chain, 50 000 rows behind full scans, a bloated table, an unused/duplicate/
 prefix-redundant index — and assert the tool finds each one. Both suites also
 execute **every exported statement** on the live server, so the SQL in the bundle
 is verified, not just printed.
+
+The MCP suite launches `python -m db_doctor.mcp` as a subprocess and drives it
+with raw JSON-RPC lines, then repeats the handshake, `tools/list` and two tool
+calls through the **official `mcp` Python SDK client** — so "it speaks MCP" is
+not a claim resting on our own client. It also asserts that `DELETE`, stacked
+statements, `pg_sleep` and `FOR UPDATE` are refused before a connection is
+opened, and that a password in the DSN never appears in any frame.
+
+The one honest gap: the MCP tools' MySQL path reuses the CLI's queries (verified
+on 8.0.43) and adds `EXPLAIN FORMAT=JSON` parsing, but has only been exercised
+against plan fixtures, not a live MySQL server, in this release.
 
 ```bash
 docker run --rm -d --name dbtest -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16
@@ -386,10 +454,12 @@ transaction age from `INNODB_TRX`.
 
 ## Roadmap
 
+- [x] `db-doctor-mcp`: read-only MCP server with SQL guardrails and an RCA draft workflow
 - [ ] `pg_stat_statements` / `performance_schema` statement aggregation (opt-in)
 - [ ] Replication lag and WAL/checkpointer checks
 - [ ] `--watch N` for repeated sampling during an incident
 - [ ] Per-check `--threshold` file (YAML) for fleet-wide defaults
+- [ ] MCP: resources for saved reports, and cancellation of an in-flight call
 
 ## License
 
@@ -430,5 +500,26 @@ db-doctor --engine postgres --export-sql > diag.sql   # DB 연결 없이 진단 
 **검증**: 단위 테스트 119개, 실제 PostgreSQL 16.2 인티그레이션 테스트 12개, MySQL 8.0.43 인티그레이션 테스트 10개가 통과합니다.
 인티그레이션 테스트는 데드 튜플·3단 락 체인·풀스캔 테이블·단편화 테이블·미사용/중복 인덱스를 실제로 만들어 검사하고,
 `--export-sql`로 출력한 **모든 SQL(MySQL 10문장)을 실제 서버에서 실행**해 검증합니다.
+
+### AI 에이전트용 MCP 서버 (0.2.0)
+
+`db-doctor-mcp`는 같은 진단을 **MCP(Model Context Protocol) stdio 서버**로 노출합니다.
+Claude Desktop·Claude Code·Cursor에서 바로 붙일 수 있고, MCP SDK 없이 프로토콜을 직접 구현해
+런타임 의존성은 여전히 0입니다.
+
+| MCP 툴 | 에이전트가 얻는 것 | 쓰기 |
+| --- | --- | --- |
+| `diagnose_health` | 6개 검사 결과·점수·구조화 JSON + Markdown | 없음 |
+| `explain_slow_query` | `EXPLAIN`(ANALYZE 금지) 계획 + 진단 포인트 + 기존 인덱스 | 없음 |
+| `analyze_lock_tree` | 최상위 블로커·락 체인·대기 시간·idle in transaction | 없음 |
+| `generate_rca_draft` | 실측 근거 + 가설·확인 SQL·완화 체크리스트·공백 목록 | 없음 |
+
+에이전트가 준 SQL은 **연결 전에** 검사합니다: 단일 문장, `SELECT`/`WITH`만, 쓰기·DDL 키워드 금지,
+`SELECT INTO`·`FOR UPDATE` 금지, `pg_sleep`·`pg_terminate_backend`·`nextval`·`lo_import`·`dblink` 금지.
+리터럴은 리터럴로 읽으므로 `WHERE note = 'delete from orders'`는 통과합니다.
+세션은 읽기 전용 + `statement_timeout`으로 열고, 비밀번호·이메일·전화번호·주민번호·카드번호와
+비밀 컬럼 값은 결과가 프로세스를 떠나기 전에 `***`로 가립니다.
+자세한 내용은 [docs/mcp.md](docs/mcp.md), PostgreSQL 16.2 실측 출력은
+[examples/mcp/](examples/mcp/)에 있습니다.
 
 라이선스는 MIT이며, 코드·문서 어디에도 개인정보나 회사명은 포함하지 않았습니다.

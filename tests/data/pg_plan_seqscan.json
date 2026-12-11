@@ -1,0 +1,30 @@
+[
+ {
+  "Plan": {
+   "Node Type": "Aggregate",
+   "Strategy": "Plain",
+   "Partial Mode": "Simple",
+   "Parallel Aware": false,
+   "Async Capable": false,
+   "Startup Cost": 895.7,
+   "Total Cost": 895.71,
+   "Plan Rows": 1,
+   "Plan Width": 8,
+   "Plans": [
+    {
+     "Node Type": "Seq Scan",
+     "Parent Relationship": "Outer",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Relation Name": "orders",
+     "Alias": "orders",
+     "Startup Cost": 0.0,
+     "Total Cost": 895.7,
+     "Plan Rows": 1,
+     "Plan Width": 0,
+     "Filter": "(payload ~~ '%needle%'::text)"
+    }
+   ]
+  }
+ }
+]
