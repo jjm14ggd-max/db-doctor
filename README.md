@@ -392,7 +392,7 @@ on 8.0.43) and adds `EXPLAIN FORMAT=JSON` parsing, but has only been exercised
 against plan fixtures, not a live MySQL server, in this release.
 
 ```bash
-docker run --rm -d --name dbtest -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16
+docker run --rm -d --name dbtest -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16.2
 DB_DOCTOR_TEST_DSN=postgresql://postgres:postgres@127.0.0.1:5432/postgres \
   python -m pytest tests/integration/test_postgres.py -m integration -v
 
